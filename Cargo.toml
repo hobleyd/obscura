@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = ["crates/obscura-core", "crates/obscura-import"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/hobleyd/obscura"
+
+[workspace.dependencies]
+data-encoding = "2.12"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+thiserror = "2.0.27"
+url = "2.5.9"
+uuid = { version = "1.30", features = ["serde", "v4"] }
+zeroize = { version = "1.9.2", features = ["derive", "serde"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+# The tests run the real KDF parameters; unoptimised they take many times longer.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.hmac]
+opt-level = 3
+[profile.dev.package.digest]
+opt-level = 3

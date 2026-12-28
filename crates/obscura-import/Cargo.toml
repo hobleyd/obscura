@@ -1,0 +1,28 @@
+[package]
+name = "obscura-import"
+description = "Importers for Bitwarden and 2FAS exports"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aes = "0.9"
+aes-gcm = "0.11"
+argon2 = { version = "0.6", features = ["zeroize"] }
+cbc = { version = "0.2", features = ["alloc"] }
+data-encoding.workspace = true
+hkdf = "0.13"
+hmac = "0.13"
+obscura-core = { path = "../obscura-core" }
+pbkdf2 = "0.13"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+url.workspace = true
+zeroize.workspace = true

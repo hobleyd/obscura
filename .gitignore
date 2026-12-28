@@ -1,0 +1,5 @@
+/target
+*.json.export
+*.2fas
+/exports/
+.env
