@@ -96,15 +96,48 @@ factors. It still protects against leaked, reused or phished passwords, but not
 against someone in the vault. Keep codes for the most important accounts (email,
 and Obscura's own backups) elsewhere, or use a hardware key.
 
-## Server requirements (*planned*)
+Replacing the account record (a password change) needs a signature from the
+current sign-in key over the new record, not just a session, and ends every
+session.
 
-- Verifies sign-in challenges once each, and rate-limits by address and account.
-  It must be safe facing the internet directly, without a filtering proxy.
-- Applies a commit completely or not at all.
-- Encrypts its database at rest as well, since account and device names, times
-  and sizes are not covered by the clients' encryption.
-- Runs unprivileged, with a read-only root filesystem and no capabilities.
-- Registration is closed by default, by invitation only.
+## Server
+
+The API is described in `crates/obscura-core/src/api.rs`.
+
+- **Sign-in.** Challenges work once, for the account and device they were made
+  for, within two minutes. Sessions last 14 days; only a hash of the token is
+  stored. Signing a device out takes effect at once.
+- **Commits** are applied completely or not at all, and only as the next version.
+- **At rest** the whole database is encrypted with SQLCipher (AES-256, a MAC on
+  every page), because account labels, device names, times and sizes are outside
+  the clients' encryption. The key is a file given to the container. The server
+  refuses to start if encryption is missing or the key is wrong.
+- **Strangers** can only register with an invitation, ask for a challenge, sign
+  in, or fetch an account record by its random id. Those four are limited to a
+  burst of 30 and then one every two seconds for each address. X-Real-IP is
+  believed only when the server is told it is behind a proxy.
+- **The container** has no shell, and is meant to run unprivileged, read-only and
+  without capabilities (`compose.example.yml`).
+
+Run it on a LAN or VPN rather than the internet if you can.
+
+Limits:
+
+- Someone who controls the *running* server has the database key and sees the
+  metadata above, and which device syncs what and when. Not vault contents.
+- Whoever has an account id can fetch its record. Without the secret key it does
+  not help them guess the password.
+- An account's owner can store any amount: invite people you trust.
+
+### Backups
+
+The server writes an encrypted copy daily, verifies it, and keeps 14. Copy those,
+not the live database: it can be caught mid-write, and tools that recognise
+SQLite by its header will not recognise this one. Keep the database key somewhere
+else; a backup is useless without it. To restore, stop the server, put a backup in
+place of `obscura.db`, delete `obscura.db-wal` and `obscura.db-shm`, and start it.
+Devices that had seen newer versions will report a rollback, which is accurate.
+Deleted items stay in old backups, still encrypted.
 
 ## Web client (*planned*)
 

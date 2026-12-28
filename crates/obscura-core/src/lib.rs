@@ -2,6 +2,8 @@
 //! server. See docs/security.md for the threat model and the formats.
 
 pub mod account;
+pub mod api;
+mod b64;
 pub mod envelope;
 pub mod item;
 pub mod kdf;

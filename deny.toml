@@ -4,6 +4,12 @@ yanked = "deny"
 [licenses]
 allow = ["MIT", "Apache-2.0", "BSD-3-Clause", "Unicode-3.0", "GPL-3.0-only"]
 
+exceptions = [
+    { crate = "foldhash", allow = ["Zlib"] },
+    # SQLite's public-domain blessing, and libtomcrypt's WTFPL. Both suit GPL-3.0.
+    { crate = "sqlcipher-src", allow = ["blessing", "WTFPL"] },
+]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"

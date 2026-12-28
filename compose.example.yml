@@ -1,0 +1,33 @@
+# Obscura for self-hosting. Put it behind a proxy that terminates TLS, ideally
+# reachable only from your LAN or VPN. The proxy must set X-Real-IP itself.
+#
+#   openssl rand -hex 32 > db_key      # keep a copy somewhere safe: backups need it
+#   sudo chown 65532 db_key && sudo chmod 400 db_key
+#   docker compose up -d
+#   docker compose exec obscura obscura-server invite "Your name"
+services:
+  obscura:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    pids_limit: 100
+    environment:
+      OBSCURA_ORIGIN: https://vault.example
+      OBSCURA_KEY_FILE: /run/secrets/db_key
+      OBSCURA_BACKUP_DIR: /data/backups
+      OBSCURA_BEHIND_PROXY: "true"
+    secrets: [db_key]
+    volumes:
+      - data:/data
+    ports:
+      - 127.0.0.1:8080:8080
+
+secrets:
+  db_key:
+    file: ./db_key
+
+volumes:
+  data:

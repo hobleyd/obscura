@@ -5,7 +5,7 @@ use crate::{
     kdf::{self, KdfParams},
     secret::{Key, SecretString, random},
 };
-use data_encoding::{BASE64, Encoding, Specification};
+use data_encoding::{Encoding, Specification};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -85,16 +85,38 @@ impl fmt::Debug for SecretKey {
 pub struct AccountRecord {
     pub account: Uuid,
     pub kdf: KdfParams,
-    #[serde(with = "b64")]
+    #[serde(with = "crate::b64")]
     pub salt: Vec<u8>,
-    #[serde(with = "b64")]
+    #[serde(with = "crate::b64")]
     pub wrapped_key: Vec<u8>,
     /// Ed25519 key that checks sign-ins. The server can verify, not impersonate.
-    #[serde(with = "b64")]
+    #[serde(with = "crate::b64")]
     pub sign_in_key: Vec<u8>,
 }
 
 impl AccountRecord {
+    /// What `Account::authorise` signs: every field, each at a fixed or stated length.
+    fn digest(&self) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        let context = self.wrap_context();
+        for part in context.iter().chain([&self.wrapped_key, &self.sign_in_key]) {
+            hash.update((part.len() as u64).to_be_bytes());
+            hash.update(part);
+        }
+        hash.finalize().into()
+    }
+
+    /// The server's check before storing one: that it is usable, not that it is genuine.
+    pub fn check(&self) -> Result<()> {
+        self.kdf.check()?;
+        let key = <&[u8; 32]>::try_from(&self.sign_in_key[..]).map_err(|_| Error::Invalid("sign-in key"))?;
+        VerifyingKey::from_bytes(key).map_err(|_| Error::Invalid("sign-in key"))?;
+        if self.salt.len() != 16 || self.wrapped_key.len() > 1024 {
+            return Err(Error::Invalid("account"));
+        }
+        Ok(())
+    }
+
     fn wrap_context(&self) -> [Vec<u8>; 3] {
         let kdf = [self.kdf.memory_kib, self.kdf.iterations, self.kdf.parallelism]
             .iter()
@@ -114,6 +136,8 @@ pub struct Account {
 
 const WRAP: &str = "account-key";
 const VAULT: &str = "vault-key";
+const SIGN_IN: &[u8] = b"obscura/v1/sign-in\0";
+const REPLACE: &[u8] = b"obscura/v1/replace-record\0";
 
 impl Account {
     pub fn create(password: &SecretString, secret: &SecretKey) -> Result<(Self, AccountRecord)> {
@@ -175,7 +199,15 @@ impl Account {
     }
 
     pub fn sign_in(&self, challenge: &SignInChallenge) -> [u8; 64] {
-        SigningKey::from_bytes(self.sign_in.as_bytes()).sign(&challenge.message(self.id)).to_bytes()
+        SigningKey::from_bytes(self.sign_in.as_bytes()).sign(&challenge.message(self.id, SIGN_IN)).to_bytes()
+    }
+
+    /// Approves replacing this account's record, with the key it has now: a
+    /// stolen session alone must not be able to lock the person out.
+    pub fn authorise(&self, challenge: &SignInChallenge, new: &AccountRecord) -> [u8; 64] {
+        let mut message = challenge.message(self.id, REPLACE);
+        message.extend(new.digest());
+        SigningKey::from_bytes(self.sign_in.as_bytes()).sign(&message).to_bytes()
     }
 }
 
@@ -189,36 +221,41 @@ pub struct SignInChallenge {
 }
 
 impl SignInChallenge {
-    fn message(&self, account: Uuid) -> Vec<u8> {
-        let mut out = b"obscura/v1/sign-in\0".to_vec();
+    fn message(&self, account: Uuid, purpose: &[u8]) -> Vec<u8> {
+        let mut out = purpose.to_vec();
         out.extend(account.as_bytes());
         out.extend(self.device.as_bytes());
         out.extend(self.nonce);
+        out.extend((self.origin.len() as u64).to_be_bytes());
         out.extend(self.origin.as_bytes());
         out
     }
 
-    /// The server's side.
+    /// The server's side of `Account::sign_in`.
     pub fn verify(&self, account: Uuid, sign_in_key: &[u8], signature: &[u8]) -> Result<()> {
-        let key = <&[u8; 32]>::try_from(sign_in_key)
-            .ok()
-            .and_then(|k| VerifyingKey::from_bytes(k).ok())
-            .ok_or(Error::Signature)?;
-        let signature = Signature::from_slice(signature).map_err(|_| Error::Signature)?;
-        key.verify_strict(&self.message(account), &signature).map_err(|_| Error::Signature)
+        check_signature(sign_in_key, &self.message(account, SIGN_IN), signature)
+    }
+
+    /// The server's side of `Account::authorise`; the key is the current record's.
+    pub fn verify_replacement(
+        &self,
+        new: &AccountRecord,
+        sign_in_key: &[u8],
+        signature: &[u8],
+    ) -> Result<()> {
+        let mut message = self.message(new.account, REPLACE);
+        message.extend(new.digest());
+        check_signature(sign_in_key, &message, signature)
     }
 }
 
-mod b64 {
-    use super::BASE64;
-    use serde::{Deserialize, Deserializer, Serializer, de::Error};
-
-    pub fn serialize<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&BASE64.encode(bytes))
-    }
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
-        BASE64.decode(String::deserialize(d)?.as_bytes()).map_err(D::Error::custom)
-    }
+fn check_signature(key: &[u8], message: &[u8], signature: &[u8]) -> Result<()> {
+    let key = <&[u8; 32]>::try_from(key)
+        .ok()
+        .and_then(|k| VerifyingKey::from_bytes(k).ok())
+        .ok_or(Error::Signature)?;
+    let signature = Signature::from_slice(signature).map_err(|_| Error::Signature)?;
+    key.verify_strict(message, &signature).map_err(|_| Error::Signature)
 }
 
 #[cfg(test)]
@@ -320,5 +357,25 @@ mod tests {
         assert!(check(&SignInChallenge { device: Uuid::new_v4(), ..challenge.clone() }, account.id).is_err());
         assert!(check(&SignInChallenge { nonce: random(), ..challenge.clone() }, account.id).is_err());
         assert!(challenge.verify(account.id, &[0; 32], &signature).is_err());
+    }
+
+    #[test]
+    fn replacing_the_record_needs_its_own_signature() {
+        let secret = SecretKey::generate();
+        let (account, old) = Account::create(&pw("x"), &secret).unwrap();
+        let (_, new) = account.rekey(&pw("y"), &secret, KdfParams::default()).unwrap();
+        new.check().unwrap();
+        let c = SignInChallenge {
+            origin: "https://vault.example".into(),
+            device: Uuid::new_v4(),
+            nonce: random(),
+        };
+        let signature = account.authorise(&c, &new);
+        assert!(c.verify_replacement(&new, &old.sign_in_key, &signature).is_ok());
+        let mut altered = new.clone();
+        altered.wrapped_key[30] ^= 1;
+        assert!(c.verify_replacement(&altered, &old.sign_in_key, &signature).is_err());
+        assert!(c.verify_replacement(&new, &old.sign_in_key, &account.sign_in(&c)).is_err());
+        assert!(c.verify(account.id, &old.sign_in_key, &signature).is_err());
     }
 }

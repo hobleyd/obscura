@@ -1,0 +1,33 @@
+[package]
+name = "obscura-server"
+description = "Obscura's server: stores and syncs vaults it cannot read"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
+data-encoding.workspace = true
+obscura-core = { path = "../obscura-core" }
+# SQLCipher: the whole database file is encrypted.
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl", "fallible_uint", "uuid"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { version = "1.55", features = ["rt-multi-thread", "net", "signal", "sync", "time", "macros"] }
+tower-http = { version = "0.7", features = ["timeout", "set-header"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3.27"
+tower = { version = "0.5", features = ["util"] }
