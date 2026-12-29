@@ -15,7 +15,8 @@ import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SDK = pathlib.Path(os.environ.get("ANDROID_HOME", pathlib.Path.home() / "Android/Sdk"))
-IMAGE = os.environ.get("IMAGE", "system-images;android-37.2;google_apis_playstore;x86_64")
+# Later ones crash as they start, without a real graphics card.
+IMAGE = os.environ.get("IMAGE", "system-images;android-36;google_apis_playstore;x86_64")
 GRAPHICS = os.environ.get("GRAPHICS", "-gpu swiftshader_indirect").split()
 OUT = ROOT / "target/android-test"
 APP = "au.com.sharpblue.obscura.debug"
@@ -308,6 +309,22 @@ def passkey(env):
     picture("signed in")
 
 
+@step("have Chrome ask Android for passwords")
+def switch(env):
+    shell("am start -W -a android.intent.action.APPLICATION_PREFERENCES -c android.intent.category.DEFAULT"
+          " -c android.intent.category.APP_BROWSER -c android.intent.category.PREFERENCE -p com.android.chrome")
+    another = re.compile("(?i)autofill using another service")
+    tap(another)
+    time.sleep(2)
+    picture("chrome settings")
+    # It restarts to change.
+    if n := find(re.compile("(?i)restart( chrome)?|ok|continue|relaunch")):
+        tap(n)
+        time.sleep(3)
+    said = shell("content query --uri content://com.android.chrome.AutofillThirdPartyModeContentProvider/autofill_third_party_mode")
+    assert "autofill_third_party_state=1" in said, said
+
+
 @step("fill a password in Chrome")
 def fill(env):
     browse(env["site"] + "/login")
@@ -316,7 +333,8 @@ def fill(env):
     picture("suggestions")
     through([re.compile("Obscura|me")], re.compile("Test site"), 40)
     tap("Test site")
-    time.sleep(3)
+    # Android doesn't say which port, so to Obscura this is somewhere new.
+    through(["Fill just this once"], "Go", 30)
     picture("filled")
     tap("Go")
     through([], "Welcome me", 20)
@@ -330,7 +348,7 @@ def seen(env):
     picture("home again")
 
 
-STEPS = [create, add, lock, choose, passkey, fill, seen]
+STEPS = [create, add, lock, choose, passkey, switch, fill, seen]
 
 
 def main():

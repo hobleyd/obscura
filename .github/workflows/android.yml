@@ -25,13 +25,22 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" > /dev/null
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            target
+          key: build-${{ hashFiles('Cargo.lock', 'android/**/*.kts') }}-${{ github.sha }}
+          restore-keys: build-
       - run: ./scripts/build-android.sh lintDebug assembleRelease
 
   emulator:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      IMAGE: system-images;android-37.2;google_apis_playstore;x86_64
+      IMAGE: system-images;android-36;google_apis_playstore;x86_64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,6 +53,15 @@ jobs:
           rustup default stable
           sudo apt-get update -q && sudo apt-get install -yq python3-cryptography
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "platform-tools" "emulator" "$IMAGE" > /dev/null
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            target
+          key: emulator-${{ hashFiles('Cargo.lock', 'android/**/*.kts') }}-${{ github.sha }}
+          restore-keys: emulator-
       - run: ./scripts/build-android.sh assembleDebug
       - run: cargo build --locked -p obscura-server
       - run: /usr/bin/python3 android/test.py
