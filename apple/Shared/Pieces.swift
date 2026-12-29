@@ -69,6 +69,8 @@ struct UnlockView: View {
     @State private var password = ""
     @State private var problem: String?
     @State private var asked = false
+    /// A second request would get in the way of the first.
+    @State private var asking = false
 
     var body: some View {
         Form {
@@ -89,6 +91,7 @@ struct UnlockView: View {
             }
             Section {
                 TaskButton("Use Face ID", problem: $problem) { try await quickly() }
+                    .disabled(asking)
             }
         }
         .onChange(of: eager, initial: true) {
@@ -100,6 +103,9 @@ struct UnlockView: View {
     }
 
     private func quickly() async throws {
+        guard !asking else { return }
+        asking = true
+        defer { asking = false }
         if try await keeper.unlockQuickly() { await opened() }
     }
 }

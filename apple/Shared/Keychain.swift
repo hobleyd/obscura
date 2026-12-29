@@ -69,6 +69,7 @@ struct Keychain: Secrets {
         guard let data = take("quick-unlock", asking).1 else { return nil }
         return try? JSONDecoder().decode(QuickUnlock.self, from: data)
     }
+
     /// Nil if the person would just rather type.
     private func problem(with error: LAError) -> Problem? {
         switch error.code {

@@ -70,7 +70,7 @@ final class ObscuraUITests: XCTestCase {
             for kind in [XCUIElement.ElementType.button, .staticText] {
                 for word in words {
                     let found = place.descendants(matching: kind).matching(NSPredicate(format: "label BEGINSWITH %@", word)).firstMatch
-                    if found.exists { return found }
+                    if found.exists, found.isEnabled { return found }
                 }
             }
         }
