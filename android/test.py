@@ -114,8 +114,11 @@ def type_in(wanted, text):
         # `input` breaks at spaces.
         shell("input text '%s'" % text.replace(" ", "%s"))
         time.sleep(0.5)
-        # Out of the way of what's below. Without a keyboard, this would leave the page.
+        # Out of the way of what's below. Until the keyboard is really there, this
+        # would leave the page.
         if "mInputShown=true" in shell("dumpsys input_method | grep mInputShown", check=False):
+            wait("keyboard_header_view_holder")
+            time.sleep(0.5)
             shell("input keyevent BACK")
             time.sleep(0.5)
         # A slow emulator loses a key now and then.
@@ -306,6 +309,8 @@ def add(env):
         type_in("Add website", site)
         if name == "Test site":
             type_in("Add code", "JBSWY3DPEHPK3PXP")
+            shell("input keyevent BACK")
+            tap("Keep editing")
         tap_below("Save")
         wait(re.compile("Used for"))
         if name == "Test site":

@@ -345,10 +345,14 @@ private fun EditScreen(model: Model, id: String?, back: () -> Unit) {
     var exact by remember { mutableStateOf(false) }
     var secret by remember { mutableStateOf("") }
     var deleting by remember { mutableStateOf(false) }
+    var changed by remember { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf(false) }
     val doing = doing()
-    fun set(change: Item.() -> Unit) { item = item!!.copy().apply(change) }
+    fun set(change: Item.() -> Unit) { item = item!!.copy().apply(change); changed = true }
+    // A stray swipe back mustn't lose a new password.
+    val leave = { if (changed || address.isNotEmpty() || secret.isNotEmpty()) leaving = true else back() }
     LaunchedEffect(id) { if (id != null && item == null) doing.run { item = model.keeper.item(id) } }
-    Screen(if (id == null) "New item" else "Edit", back, "Cancel", actions = {
+    Screen(if (id == null) "New item" else "Edit", leave, "Cancel", actions = {
         TextButton({
             doing.run {
                 val new = item!!.copy()
@@ -391,6 +395,11 @@ private fun EditScreen(model: Model, id: String?, back: () -> Unit) {
         Field("Notes", it.notes, { new -> set { notes = new } }, lines = 3, words = true)
         if (id != null) TextButton({ deleting = true }) { Text("Delete item", color = MaterialTheme.colorScheme.error) }
     }
+    if (leaving) AlertDialog(
+        { leaving = false }, title = { Text("Discard your changes?") },
+        dismissButton = { TextButton({ leaving = false }) { Text("Keep editing") } },
+        confirmButton = { TextButton({ leaving = false; back() }) { Text("Discard", color = MaterialTheme.colorScheme.error) } },
+    )
     if (deleting) AlertDialog(
         { deleting = false }, title = { Text("Delete this item?") },
         text = { Text("It goes from all your devices, with any passkeys in it.") },
