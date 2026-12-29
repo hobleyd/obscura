@@ -71,6 +71,15 @@ impl Vault {
         Self { id, key }
     }
 
+    /// For what a device keeps beside its cache: unsent changes and its session.
+    pub fn seal_local(&self, what: &str, plaintext: &[u8]) -> Vec<u8> {
+        envelope::seal(&self.key, "local", &[self.id.as_bytes(), what.as_bytes()], plaintext)
+    }
+
+    pub fn open_local(&self, what: &str, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+        envelope::open(&self.key, "local", &[self.id.as_bytes(), what.as_bytes()], sealed)
+    }
+
     pub fn commit(&self, base: Option<&Checkpoint>, changes: &[Change<'_>]) -> Result<Commit> {
         let mut manifest = Manifest {
             version: base.map_or(1, |b| b.manifest.version + 1),

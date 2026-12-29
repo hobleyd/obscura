@@ -1,0 +1,411 @@
+#!/usr/bin/env python3
+"""The extension in a real browser, with a real server and a website.
+
+    scripts/build-extension.sh && cargo build -p obscura-server
+    extension/tests/flow.py firefox|chrome|edge
+
+FIREFOX, CHROME and EDGE name the browsers to run, if not those
+installed. Needs python3-cryptography, to check passkeys as a website would. With
+SHOTS=<folder>, saves pictures of the popup.
+"""
+
+import base64, hashlib, hmac, http.server, json, os, pathlib, secrets, struct, subprocess, sys, tempfile, threading, time
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+import drivers
+from drivers import ROOT, free_port, until
+
+PASSWORD = "correct horse battery staple"
+SEED = "JBSWY3DPEHPK3PXP"
+
+LOGIN = "<form onsubmit='return false'><input name=search><input name=email type=email><input name=pw type=password><button>Go</button></form>"
+PAGES = {
+    "/login": LOGIN,
+    "/code": "<input name=otp autocomplete=one-time-code>",
+    "/signup": "<input name=email type=email><input type=password autocomplete=new-password name=pw>",
+    "/hidden": "<form><input name=email type=email><input name=pw type=password style='opacity:0'></form>",
+    "/frames": LOGIN + "<iframe width=400 height=200 src='http://127.0.0.1:%d/login'></iframe><iframe sandbox srcdoc='<input type=password>'></iframe>",
+    "/passkey": "<button id=touch>Touch</button>",
+}
+
+
+class Site(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        page = PAGES.get(self.path)
+        self.send_response(200 if page else 404)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        text = "<!doctype html><title>Test</title>" + (page or "")
+        self.wfile.write((text % self.server.server_port if "%d" in text else text).encode())
+
+    def log_message(self, *_):
+        pass
+
+
+class Server:
+    """The real one."""
+
+    def __init__(self, folder):
+        self.port = free_port()
+        self.url = f"http://127.0.0.1:{self.port}"
+        key = folder / "key"
+        key.write_text(secrets.token_hex(32))
+        self.env = dict(os.environ, OBSCURA_ORIGIN=self.url, OBSCURA_KEY_FILE=str(key),
+                        OBSCURA_DB=str(folder / "o.db"), OBSCURA_LISTEN=f"127.0.0.1:{self.port}")
+        self.log = open(folder / "server.log", "a")
+        self.process = None
+
+    def command(self, *args):
+        return subprocess.run([ROOT / "target/debug/obscura-server", *args], env=self.env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def start(self):
+        self.process = subprocess.Popen([ROOT / "target/debug/obscura-server"], env=self.env, stdout=self.log, stderr=self.log)
+
+        def up():
+            try:
+                self.command("healthcheck")
+                return True
+            except subprocess.CalledProcessError:
+                return False
+        until("the server", up)
+
+    def stop(self):
+        if self.process:
+            self.process.terminate()
+            self.process.wait(10)
+            self.process = None
+
+
+def shots_wanted():
+    return bool(os.environ.get("SHOTS"))
+
+
+def totp(at):
+    mac = hmac.new(base64.b32decode(SEED), struct.pack(">Q", int(at) // 30), "sha1").digest()
+    start = mac[-1] & 15
+    return f"{(struct.unpack('>I', mac[start:start + 4])[0] & 0x7FFFFFFF) % 10**6:06}"
+
+
+def unb64(text):
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+# Helpers put in front of every script run in the popup.
+UI = """
+  const wait = async (find, what) => {
+    for (let i = 0; i < 150; i++) { const v = find(); if (v) return v; await new Promise((r) => setTimeout(r, 100)); }
+    throw new Error(`no ${what}; page says: ${document.body.innerText.slice(0, 400)}`);
+  };
+  const button = (text) => wait(() => [...document.querySelectorAll("button")].find((b) => b.innerText.trim().startsWith(text) && !b.disabled), `button ${text}`);
+  const press = async (text) => (await button(text)).click();
+  const says = (text) => wait(() => document.body.innerText.includes(text), `text ${text}`);
+  const type = (name, value) => { const el = document.querySelector(`[name="${name}"]`); el.value = value; };
+  const line = (title) => wait(() => [...document.querySelectorAll(".list li")].find((li) => li.innerText.includes(title)), `line ${title}`);
+"""
+
+
+def flow(browser, server, site):
+    here, elsewhere = f"http://localhost:{site}", f"http://127.0.0.1:{site}"
+    ui = lambda page, body, *args: browser.run(page, UI + body, *args)
+    shots = os.environ.get("SHOTS")
+
+    def shot(page, name):
+        if shots:
+            browser.shot(page, pathlib.Path(shots) / f"{browser.name}-{name}.png")
+
+    def step(name):
+        print(f"  {name}", flush=True)
+
+    step("make an account")
+    popup = browser.open(browser.base + "popup.html?view=start")
+    if shots:
+        browser.resize(popup, 440, 680)
+    ui(popup, "await says('I have an invitation')")
+    shot(popup, "1-welcome")
+    fields = """await press("I have an invitation"); await button("Create account");
+      type("server", args[0]); type("invite", args[1]); type("password", args[2]); type("again", args[2]); await press("Create account");"""
+    ui(popup, fields + "await says('That invitation')", server.url, "wrong", PASSWORD)
+    ui(popup, "await press('‹ Back')")
+    kit = ui(popup, fields + "await says('Emergency kit'); return [...document.querySelectorAll('dd .mono')].map((e) => e.innerText);",
+             server.url, server.command("invite", "Test"), PASSWORD)
+    assert len(kit) == 3 and kit[0] == server.url, kit
+    shot(popup, "2-kit")
+    ui(popup, "document.querySelector('input[type=checkbox]').click(); await press('Done'); await says('Your vault is empty')")
+
+    step("add a login, with a code")
+    ui(popup, """await press("Add"); await button("Generate");
+      type("title", "Test site"); type("username", "me@example.com"); type("password", "hunter2-Ünïcode"); type("totp", args[0]);
+      document.querySelector('[aria-label="Website"]').value = args[1]; await press("Save"); await says("One-time code, changes in");""", SEED, here)
+    shot(popup, "3-item")
+    ui(popup, """await press("‹ Back"); await press("Add"); await button("Generate"); type("title", "Imposter"); type("password", "x");
+      document.querySelector('[aria-label="Website"]').value = "example.org"; await press("Save"); await button("Edit");""")
+    until("the items on the server", lambda: "2 items" in server.command("accounts"))
+
+    values = "const f = (d) => [...d.querySelectorAll('input')].map((i) => i.value); return f(document);"
+
+    def tab_of(page):
+        url = browser.run(page, "return location.href")
+        browser_tabs = "const ext = globalThis.browser ?? chrome; return (await ext.tabs.query({})).filter((t) => t.url === args[0]).at(-1).id;"
+        return browser.run(popup, browser_tabs, url)
+
+    def visit(url):
+        page = browser.open(url)
+        browser.goto(popup, f"{browser.base}popup.html?tab={tab_of(page)}")
+        ui(popup, "await says('Settings')")
+        return page
+
+    fill = "(await line('Test site')).querySelector('.fill').click();"
+
+    step("fill it where it belongs")
+    page = visit(here + "/login")
+    shot(popup, "4-home")
+    ui(popup, "await says('For localhost');" + fill + "await says('Filled')")
+    assert browser.run(page, values) == ["", "me@example.com", "hunter2-Ünïcode"]
+    browser.close(page)
+
+    step("not into another site's frame")
+    page = visit(here + "/frames")
+    time.sleep(0.5)
+    ui(popup, fill + "await says('Filled')")
+    assert browser.run(page, values)[2] == "hunter2-Ünïcode"
+    framed = """const ext = globalThis.browser ?? chrome;
+      const found = await ext.scripting.executeScript({ target: { tabId: args[0], allFrames: true },
+        func: () => [location.origin, ...[...document.querySelectorAll("input")].map((i) => i.value)] });
+      return found.map((f) => f.result);"""
+    frames = dict((origin, rest) for origin, *rest in browser.run(popup, framed, tab_of(page)))
+    assert frames[elsewhere] == ["", "", ""], frames
+    browser.close(page)
+
+    step("not into a sign-up form's or an invisible password box")
+    for path in ["/signup", "/hidden"]:
+        page = visit(here + path)
+        ui(popup, fill + "await says('Filled')")
+        assert browser.run(page, values)[-1] == "", path
+        browser.close(page)
+
+    step("fill the code")
+    page = visit(here + "/code")
+    ui(popup, fill + "await says('Filled')")
+    now = time.time()
+    assert browser.run(page, values)[0] in (totp(now), totp(now - 30))
+    browser.close(page)
+
+    step("offer to add a site it isn't for")
+    page = visit(elsewhere + "/login")
+    ui(popup, "await says('Nothing saved for this site');" + fill + "await says(\"isn't saved for the site you're on\"); await says('127.0.0.1')")
+    shot(popup, "5-offer")
+    assert browser.run(page, values) == ["", "", ""]
+    ui(popup, "await press('Fill just this once'); await says('Filled')")
+    assert browser.run(page, values)[2] == "hunter2-Ünïcode"
+    browser.goto(popup, browser.run(popup, "return location.href"))
+    ui(popup, "await says('Nothing saved for this site');" + fill + "await press('Add this site and fill'); await says('Filled')")
+    browser.goto(popup, browser.run(popup, "return location.href"))
+    ui(popup, "await says('Settings'); await line('Test site'); if (document.body.innerText.includes('Nothing saved')) throw new Error('not added');")
+    browser.close(page)
+
+    step("not fill a site other than the one agreed to")
+    page = visit(elsewhere + "/hidden")
+    ui(popup, "(await line('Imposter')).querySelector('.fill').click(); await says(\"isn't saved for the site you're on\")")
+    browser.goto(page, here + "/login")
+    for choice in ["Fill just this once", "Add this site and fill"]:
+        ui(popup, "await press(args[0]); await says('The page has moved'); document.querySelector('.error[role]').remove()", choice)
+    assert browser.run(page, values) == ["", "", ""]
+    browser.close(page)
+
+    step("tell a web page's scripts nothing")
+    page = visit(here + "/login")
+    spy = """const ext = globalThis.browser ?? chrome;
+      const [{ result }] = await ext.scripting.executeScript({ target: { tabId: args[0] }, func: async () => {
+        const ext = globalThis.browser ?? chrome; const seen = [];
+        for (const command of ["state", "list", "kit"]) seen.push(await Promise.race([
+          ext.runtime.sendMessage({ command }).then((v) => v ?? "nothing", () => "nothing"), new Promise((r) => setTimeout(r, 500, "nothing"))]));
+        for (const area of ["session", "local"]) try { seen.push(await ext.storage[area].get() ?? "nothing"); } catch { seen.push("nothing"); }
+        return seen; } });
+      return result;"""
+    told = browser.run(popup, spy, tab_of(page))
+    # Firefox can't close storage.local to content scripts; pages never see it.
+    assert told[:4] == ["nothing"] * 4 and (told[4] == "nothing" or browser.name == "firefox"), told
+    browser.close(page)
+
+    passkeys(browser, ui, popup, here, shot, step)
+
+    step("carry on after being unloaded")
+    browser.unload_background()
+    browser.goto(popup, browser.run(popup, "return location.href"))
+    ui(popup, "await line('Test site')")
+
+    step("lock when time has passed, even if no timer ran")
+    late = """const ext = globalThis.browser ?? chrome; const { times } = await ext.storage.session.get("times");
+      await ext.storage.session.set({ times: { ...times, used: times.used - 16 * 60 } });
+      const reply = await ext.runtime.sendMessage({ command: "list", search: "" });
+      return [reply, Object.keys(await ext.storage.session.get(["session", "times"]))];"""
+    assert browser.run(popup, late) == [{"error": "locked"}, []]
+    browser.goto(popup, browser.run(popup, "return location.href"))
+    ui(popup, "await button('Unlock'); type('password', args[0]); await press('Unlock'); await line('Test site')", PASSWORD)
+
+    step("work offline, then catch up")
+    server.stop()
+    ui(popup, """await press("Add"); await button("Generate"); type("title", "Made offline"); await press("Save"); await button("Edit");
+      await press("‹ Back"); await says("The server can't be reached"); await line("Made offline");""")
+    shot(popup, "6-offline")
+    browser.unload_background()
+    browser.goto(popup, browser.run(popup, "return location.href"))
+    ui(popup, "await line('Made offline'); await press('Lock'); await button('Unlock')")
+    shot(popup, "7-locked")
+    disk = browser.run(popup, "const ext = globalThis.browser ?? chrome; return JSON.stringify([await ext.storage.local.get(), await ext.storage.session.get()])")
+    for secret in ["hunter2", "Made offline", "Test site", "example.com", SEED, PASSWORD]:
+        assert secret not in disk, secret
+    ui(popup, "type('password', 'wrong password'); await press('Unlock'); await says('Wrong password')")
+    ui(popup, "type('password', args[0]); await press('Unlock'); await says(\"The server can't be reached\"); await line('Made offline');", PASSWORD)
+    server.start()
+    ui(popup, "await press('Try now'); await wait(() => !document.querySelector('.banner'), 'end to the warning')")
+    until("the offline item on the server", lambda: "4 items" in server.command("accounts"))
+
+    step("import from Bitwarden")
+    export = {"encrypted": False, "items": [{"type": 1, "name": "Imported", "login": {"username": "u", "password": "p", "uris": [{"uri": "https://example.org"}]}}]}
+    browser.goto(popup, browser.base + "popup.html?view=import")
+    ui(popup, """await button("Read the file"); const data = new DataTransfer(); data.items.add(new File([args[0]], "b.json"));
+      document.querySelector("[type=file]").files = data.files; await press("Read the file"); await says("1 items"); await press("Import");
+      await says("Imported 1"); await press("Done"); await line("Imported");""", json.dumps(export))
+
+    step("remove it, and add it back with the kit")
+    ui(popup, "await press('Settings'); await press('Remove from this browser'); await says('Your account and other devices'); type('password', args[0]); await press('Remove');", PASSWORD)
+    left = "const ext = globalThis.browser ?? chrome; return JSON.stringify([(await ext.storage.local.get()).profile ?? null, (await ext.storage.session.get()).session ?? null])"
+    until("it to go", lambda: browser.run(popup, left) == "[null,null]")
+    browser.goto(popup, browser.base + "popup.html?view=start")
+    ui(popup, """await press("I already use Obscura"); await button("Add this browser");
+      type("server", args[0]); type("account", args[1]); type("secret", args[2]); type("password", args[3]);
+      await press("Add this browser"); await line("Made offline"); await line("Imported");
+      await press("Settings"); await press("Devices signed in"); await says("(this one)"); await button("Sign out");""", *kit, PASSWORD)
+    shot(popup, "8-devices")
+
+
+def passkeys(browser, ui, popup, here, shot, step):
+    page = browser.open(here + "/passkey")
+    script = """
+      const b64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+      const un = (t) => Uint8Array.from(atob(t.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
+      window.outcome = null;
+      const [kind, challenge, id, verification] = args;
+      const publicKey = kind === "create"
+        ? { rp: { name: "Test RP" }, user: { id: un("dXNlcg"), name: "me@example.com", displayName: "Me" }, challenge: un(challenge),
+            pubKeyCredParams: [{ type: "public-key", alg: -7 }], excludeCredentials: id ? [{ type: "public-key", id: un(id) }] : [],
+            authenticatorSelection: { userVerification: verification }, extensions: { credProps: true } }
+        : { challenge: un(challenge), allowCredentials: id ? [{ type: "public-key", id: un(id) }] : [], userVerification: verification };
+      navigator.credentials[kind]({ publicKey }).then((c) => {
+        const r = c.response;
+        window.outcome = { id: c.id, raw: b64(c.rawId), client: b64(r.clientDataJSON), json: c.toJSON(), right: c instanceof PublicKeyCredential,
+          ...(kind === "create"
+            ? { data: b64(r.getAuthenticatorData()), key: b64(r.getPublicKey()), right: c instanceof PublicKeyCredential && r instanceof AuthenticatorAttestationResponse, rk: c.getClientExtensionResults().credProps.rk }
+            : { data: b64(r.authenticatorData), signature: b64(r.signature), user: b64(r.userHandle) }) };
+      }, (e) => (window.outcome = { error: e.name }));"""
+
+    def ask(kind, answer, *args, credential="", verification="preferred"):
+        challenge = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("=")
+        before = set(browser.pages())
+        browser.run(page, script, kind, challenge, credential, verification)
+        prompt = until("the prompt", lambda: set(browser.pages()) - before).pop()
+        until("the prompt's page", lambda: "prompt.html" in browser.run(prompt, "return location.href"))
+        ui(prompt, "await says('localhost')")
+        if shots_wanted():
+            browser.resize(prompt, 420, 560)
+        shot(prompt, f"passkey-{kind}-{verification}")
+        try:
+            ui(prompt, answer, *args)
+        except drivers.Gone:
+            pass  # it closes as soon as it's answered
+        outcome = until("an answer", lambda: browser.run(page, "return window.outcome"))
+        until("the prompt to close", lambda: prompt not in browser.pages())
+        if "client" in outcome:
+            client = json.loads(unb64(outcome["client"]))
+            assert client == {"type": f"webauthn.{kind}", "challenge": challenge, "origin": here, "crossOrigin": False}, client
+            data = unb64(outcome["data"])
+            assert data[:32] == hashlib.sha256(b"localhost").digest()
+            assert outcome["raw"] == outcome["id"] == outcome["json"]["rawId"] and outcome["right"]
+            outcome["verified"] = bool(data[32] & 4)
+        return outcome
+
+    step("say that passkeys are available")
+    assert browser.run(page, "return await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()")
+    browser.click(page, "#touch")
+
+    step("save a passkey")
+    assert ask("create", "await press('Cancel')") == {"error": "NotAllowedError"}
+    made = ask("create", "await press('Save as a new item')")
+    assert made["rk"]
+    key = serialization.load_der_public_key(unb64(made["key"]))
+
+    def check(used):
+        signed = unb64(used["data"]) + hashlib.sha256(unb64(used["client"])).digest()
+        key.verify(unb64(used["signature"]), signed, ec.ECDSA(hashes.SHA256()))
+        assert used["id"] == made["id"] and unb64(used["user"]) == b"user"
+        try:
+            key.verify(unb64(used["signature"]), signed + b"x", ec.ECDSA(hashes.SHA256()))
+            raise AssertionError("anything verifies")
+        except InvalidSignature:
+            pass
+
+    step("sign in with it")
+    check(ask("get", "await press('me@example.com')"))
+    check(ask("get", "await press('me@example.com')", credential=made["id"]))
+    assert ask("create", "await says('already has'); await press('OK')", credential=made["id"]) == {"error": "InvalidStateError"}
+
+    step("keep it when its item is edited")
+    ui(popup, """await press("Settings"); await press("‹ Back"); (await line("Test RP")).querySelector(".open").click();
+      await press("Edit"); await button("Save"); type("notes", "edited"); await press("Save"); await button("Edit"); await says("edited"); await press("‹ Back");""")
+    check(ask("get", "await press('me@example.com')"))
+
+    step("close the prompt when the site gives up")
+    before = set(browser.pages())
+    browser.run(page, """window.outcome = null; const stop = new AbortController(); window.stop = stop;
+      navigator.credentials.get({ signal: stop.signal, publicKey: { challenge: new Uint8Array(32) } }).catch((e) => (window.outcome = e.name));""")
+    prompt = until("the prompt", lambda: set(browser.pages()) - before).pop()
+    until("the prompt's page", lambda: "prompt.html" in browser.run(prompt, "return location.href"))
+    ui(prompt, "await says('localhost')")
+    browser.run(page, "window.stop.abort()")
+    until("the prompt to close", lambda: prompt not in browser.pages())
+    assert browser.run(page, "return window.outcome") == "AbortError"
+
+    step("prove who's there when a site insists")
+    browser.run(popup, """const ext = globalThis.browser ?? chrome; const { times } = await ext.storage.session.get("times");
+      await ext.storage.session.set({ times: { ...times, verified: 0 } });""")
+    used = ask("get", "await press('me@example.com')")
+    assert not used["verified"]
+    used = ask("get", """await press("me@example.com"); await says("Enter your master password");
+      document.querySelector("input").value = "wrong"; await press("me@example.com"); await says("Wrong password");
+      document.querySelector("input").value = args[0]; await press("me@example.com");""", PASSWORD, verification="required")
+    check(used)
+    assert used["verified"]
+
+    step("unlock first if it's locked")
+    ui(popup, "await press('Lock'); await button('Unlock')")
+    check(ask("get", "type('password', args[0]); await press('Unlock'); await press('me@example.com');", PASSWORD))
+    browser.close(page)
+    browser.goto(popup, browser.run(popup, "return location.href"))
+    ui(popup, "await says('Settings')")
+
+
+def main():
+    which = sys.argv[1] if len(sys.argv) > 1 else "firefox"
+    site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    with tempfile.TemporaryDirectory() as folder:
+        server = Server(pathlib.Path(folder))
+        server.start()
+        browser = None
+        try:
+            browser = getattr(drivers, which.capitalize())()
+            print(f"{which}:")
+            flow(browser, server, site.server_port)
+            print("all passed")
+        finally:
+            if browser:
+                browser.quit()
+            server.stop()
+
+
+main()

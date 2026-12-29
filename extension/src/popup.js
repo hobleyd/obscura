@@ -1,0 +1,499 @@
+// The toolbar popup, and the same thing in a tab for what needs more room or
+// outlives a popup (setting up, importing).
+
+import { action, ext, field, form, h, password, send, toast } from "./ui.js";
+
+const params = new URLSearchParams(location.search);
+const inTab = params.has("tab") || params.has("view");
+document.body.className = inTab ? "tab" : "popup";
+const main = document.querySelector("main");
+
+/// The page to fill: the one behind the popup, or none in a tab of our own.
+const page = params.has("tab")
+  ? Number(params.get("tab"))
+  : inTab
+    ? undefined
+    : (await ext.tabs.query({ active: true, currentWindow: true }))[0]?.id;
+
+let timer;
+let state;
+
+async function show(title, back, tools, ...content) {
+  clearInterval(timer);
+  state = await send("state");
+  main.replaceChildren(
+    h(
+      "header",
+      back && h("button.plain", { type: "button", onclick: back, ariaLabel: "Back" }, "‹ Back"),
+      h("h1", title),
+      tools,
+    ),
+    state.unlocked ? banner() : "",
+    h("section", content),
+  );
+  main.querySelector("[autofocus]")?.focus();
+}
+
+function banner() {
+  const { status, unsent } = state;
+  const waiting = unsent ? ` ${unsent} change${unsent > 1 ? "s" : ""} will be sent when it's back.` : "";
+  let text;
+  if (status?.online === false) {
+    const since = status.at ? ` from ${new Date(status.at * 1000).toLocaleString()}` : "";
+    text = `The server can't be reached. You're using the copy saved here${since}.${waiting}`;
+  } else if (status?.problem === "conflict") text = "An item was changed in two places. Look for “(conflicting copy)”.";
+  else if (status?.problem) text = `Not syncing: ${status.problem}.${waiting}`;
+  if (!text) return "";
+  return h("p.banner", { role: "status" }, text, " ", action("button.plain", "Try now", async () => (await send("sync"), home())));
+}
+
+const openTab = (query) => ext.tabs.create({ url: ext.runtime.getURL(`popup.html?${query}`) }).then(() => !inTab && window.close());
+
+async function copy(text, what) {
+  await navigator.clipboard.writeText(text);
+  toast(`${what} copied`);
+}
+
+async function start() {
+  state = await send("state");
+  if (!state.ready) return inTab ? welcome() : openTab("view=start");
+  if (!state.unlocked) return unlock();
+  if (params.get("view") === "import") return importer();
+  return home();
+}
+
+// ---- setting up ----
+
+function deviceName() {
+  const browser = /Edg\//.test(navigator.userAgent) ? "Edge" : /Firefox\//.test(navigator.userAgent) ? "Firefox" : "Chrome";
+  const system = /Mac/.test(navigator.userAgent) ? "Mac" : /Windows/.test(navigator.userAgent) ? "Windows" : "Linux";
+  return `${browser} on ${system}`;
+}
+
+const server = () => field("Server address", { name: "server", required: true, placeholder: "https://vault.example" });
+const device = () => field("Name for this browser", { name: "device", required: true, value: deviceName() });
+
+function welcome() {
+  show(
+    "Set up Obscura",
+    null,
+    null,
+    h("p", "Your passwords are encrypted in this browser before they're sent to your server, which can't read them."),
+    h(
+      "div.stack",
+      h("button", { type: "button", onclick: create }, h("strong", "I have an invitation"), h("div.quiet", "Make a new account")),
+      h("button", { type: "button", onclick: join }, h("strong", "I already use Obscura"), h("div.quiet", "Add this browser, using your emergency kit")),
+    ),
+  );
+}
+
+function create() {
+  show(
+    "New account",
+    welcome,
+    null,
+    form(
+      [
+        server(),
+        field("Invitation", { name: "invite", required: true }),
+        field("Master password", { type: "password", name: "password", required: true, minLength: 12 }),
+        field("Master password again", { type: "password", name: "again", required: true }),
+        h("p.quiet.small", "Use at least 12 characters: four or more random words are strong and easy to type. No one can reset it for you."),
+        device(),
+      ],
+      "Create account",
+      async ({ again, ...values }) => {
+        if (values.password !== again) throw new Error("The two passwords are different.");
+        kit(await send("create", values), true);
+      },
+    ),
+  );
+}
+
+function join() {
+  show(
+    "Add this browser",
+    welcome,
+    null,
+    form(
+      [
+        server(),
+        field("Account id", { name: "account", required: true }),
+        field("Secret key", { name: "secret", required: true, placeholder: "OB1-…" }),
+        password(),
+        device(),
+      ],
+      "Add this browser",
+      async (values) => {
+        await send("join", values);
+        home();
+      },
+    ),
+  );
+}
+
+function kit(details, first) {
+  const done = h("button.main", { type: "button", onclick: home, disabled: first }, "Done");
+  show(
+    "Emergency kit",
+    first ? null : settings,
+    null,
+    h("p", "You need this and your master password to use Obscura anywhere new. ", h("strong", "Without it, your passwords can't be recovered by anyone.")),
+    h(
+      "dl",
+      [["Server", details.server], ["Account id", details.account], ["Secret key", details.secret_key]].map(([name, value]) => [
+        h("dt", name),
+        h("dd", h("span.mono", value), h("button.plain.noprint", { type: "button", onclick: () => copy(value, name) }, "Copy")),
+      ]),
+      h("dt", "Master password"),
+      h("dd", "Write it here by hand if you wish: ______________________________"),
+    ),
+    first &&
+      h("label.check", h("input", { type: "checkbox", onchange: (e) => (done.disabled = !e.target.checked) }), "I've printed this or saved it somewhere safe, away from this computer"),
+    h("div.buttons", h("button", { type: "button", onclick: () => print() }, "Print"), done),
+  );
+}
+
+// ---- everyday ----
+
+function unlock() {
+  show(
+    "Obscura",
+    null,
+    null,
+    form([password()], "Unlock", async (values) => {
+      await send("unlock", values);
+      start();
+    }),
+  );
+}
+
+async function lock() {
+  await send("lock");
+  unlock();
+}
+
+async function home() {
+  const results = h("div");
+  const search = h("input", {
+    type: "search",
+    placeholder: "Search",
+    ariaLabel: "Search",
+    autofocus: true,
+    oninput: () => draw(),
+  });
+  let latest = 0;
+  async function draw() {
+    const mine = ++latest;
+    const { rows, host } = await send("list", { tab: page, search: search.value });
+    if (mine !== latest) return;
+    const here = rows.filter((row) => row.matches === 2);
+    const rest = rows.filter((row) => row.matches !== 2);
+    const line = (row) =>
+      h(
+        "li",
+        h("button.open", { type: "button", onclick: () => item(row.id) }, h("strong", row.title || "Untitled"), h("span", row.username || (row.passkey ? "Passkey" : row.totp ? "One-time code" : "No username"))),
+        host && (row.password || row.totp || row.username) && action("button.fill", "Fill", () => fill(row.id)),
+      );
+    results.replaceChildren(
+      ...(host ? [h("h2", `For ${host}`), here.length ? h("ul.list", here.map(line)) : h("p.quiet", "Nothing saved for this site yet.")] : []),
+      ...(rest.length ? [h("h2", host ? "Everything else" : "All items"), h("ul.list", rest.map(line))] : []),
+      ...(rows.length || search.value ? [] : [h("p.quiet", "Your vault is empty. Add an item, or import from Bitwarden or 2FAS in Settings.")]),
+      ...(!rows.length && search.value ? [h("p.quiet", "Nothing matches.")] : []),
+    );
+  }
+  await show(
+    "Obscura",
+    null,
+    [
+      action("button.plain", "Add", add),
+      h("button.plain", { type: "button", onclick: settings }, "Settings"),
+      action("button.plain", "Lock", lock),
+    ],
+    search,
+    results,
+  );
+  search.style.marginBottom = "14px";
+  await draw();
+}
+
+async function fill(id, options = {}) {
+  const { proposal, filled } = await send("fill", { tab: page, id, ...options });
+  if (proposal) return offer(id, proposal);
+  if (!filled) throw new Error("There's nothing to fill on this page.");
+  if (!inTab) window.close();
+  else toast("Filled");
+}
+
+const WARNINGS = {
+  looks_like: (site) => `This is not ${site}, which this login is for, but its name is similar. Sites that steal passwords do this.`,
+  insecure: () => "This page isn't secure: others on the network can read what you type into it.",
+  internationalised: () => "This name uses letters that can pass for others. It's shown in its plain form.",
+};
+
+async function offer(id, { display, warnings, origin }) {
+  const { title } = await send("get", { id });
+  const risky = warnings.length > 0;
+  show(
+    "Different site",
+    home,
+    null,
+    h("p", h("strong", title), " isn't saved for the site you're on:"),
+    h("div.site", display),
+    warnings.map(({ kind, site }) => h("p.error", WARNINGS[kind]?.(site) ?? "Check this carefully.")),
+    h("p", "Add it only if you know this site uses the same login."),
+    h(
+      "div.stack",
+      action(risky ? "button" : "button.main", "Add this site and fill", () => fill(id, { add: true, shown: origin })),
+      action("button", "Fill just this once", () => fill(id, { shown: origin })),
+      h("button", { type: "button", onclick: home }, "Don't fill"),
+    ),
+  );
+}
+
+const where = (a) => a.host ? `${a.host}${a.port ? `:${a.port}` : ""}` : (a.bundle_id ?? a.package);
+const kindOf = (a) => ({ website: a.scope === "host" ? "this address only" : "and its subdomains", ios_app: "iPhone app", android_app: "Android app" })[a.type];
+
+async function item(id) {
+  const it = await send("get", { id });
+  const secret = (label, value) => {
+    const text = h("span.mono", "••••••••••");
+    const reveal = h("button.plain", { type: "button" }, "Show");
+    reveal.onclick = () => {
+      const hidden = reveal.textContent === "Show";
+      text.textContent = hidden ? value : "••••••••••";
+      reveal.textContent = hidden ? "Hide" : "Show";
+    };
+    return [h("dt", label), h("dd", text, reveal, action("button.plain", "Copy", () => copy(value, label)))];
+  };
+  const codes = h("div");
+  await show(
+    it.title || "Untitled",
+    home,
+    h("button.plain", { type: "button", onclick: () => edit(id, it) }, "Edit"),
+    h(
+      "dl",
+      it.username && [h("dt", "Username"), h("dd", h("span", it.username), action("button.plain", "Copy", () => copy(it.username, "Username")))],
+      it.password && secret("Password", it.password),
+      codes,
+      it.associations?.length && [h("dt", "Used for"), it.associations.map((a) => h("dd", h("span", where(a), " ", h("span.quiet.small", `(${kindOf(a)})`))))],
+      it.passkeys?.length && [h("dt", "Passkeys"), it.passkeys.map((p) => h("dd", h("span", p.rp_id, p.user_name && h("span.quiet", ` ${p.user_name}`))))],
+      it.fields?.map((f) => (f.hidden ? secret(f.name || "Field", f.value) : [h("dt", f.name || "Field"), h("dd", h("span", f.value))])),
+      it.notes && [h("dt", "Notes"), h("dd", h("span.notes", it.notes))],
+      it.password_history?.map((old) => secret(`Password until ${new Date(old.replaced * 1000).toLocaleDateString()}`, old.password)),
+    ),
+  );
+  if (!it.totp?.length) return;
+  const tick = async () => {
+    const list = await send("codes", { id });
+    codes.replaceChildren(
+      ...list.flatMap(({ code, left }) => [
+        h("dt", `One-time code, changes in ${left} s`),
+        h("dd", h("span.code", code), action("button.plain", "Copy", () => copy(code, "Code"))),
+      ]),
+    );
+  };
+  await tick();
+  timer = setInterval(() => tick().catch(unlock), 1000);
+}
+
+async function add() {
+  const seen = page === undefined ? {} : await send("capture", { tab: page }).catch(() => ({}));
+  const associations = seen.website ? [await send("website", { address: new URL(seen.website).origin, exact: false })] : [];
+  edit(null, { title: seen.title ?? "", username: seen.username ?? "", password: seen.password ?? "", associations });
+}
+
+function edit(id, it) {
+  const secret = h("input", { name: "password", type: "text", value: it.password ?? "", className: "mono", autocomplete: "off", spellcheck: false });
+  const sites = h("div");
+  const site = (a) => {
+    const row = h("div.row");
+    if (a && a.type !== "website") {
+      row.kept = a;
+      row.append(h("span", where(a), " ", h("span.quiet.small", `(${kindOf(a)})`)));
+    } else {
+      row.append(
+        h("input", { value: a ? (a.insecure ? "http://" : "") + where(a) : "", placeholder: "example.com", ariaLabel: "Website", spellcheck: false }),
+        h("select", { ariaLabel: "How it matches" }, h("option", { value: "site" }, "and subdomains"), h("option", { value: "host", selected: a?.scope === "host" }, "only this")),
+      );
+    }
+    row.append(h("button.plain.danger", { type: "button", ariaLabel: "Remove", onclick: () => row.remove() }, "✕"));
+    sites.append(row);
+    return row;
+  };
+  (it.associations ?? []).forEach(site);
+  if (!it.associations?.length) site(null);
+
+  const kept = (list, name) => (list ?? []).map((entry) => ({ entry, box: h("input", { type: "checkbox", checked: true }), name: name(entry) }));
+  const codes = kept(it.totp, (t) => `One-time code${t.issuer ? ` for ${t.issuer}` : ""}`);
+  const passkeys = kept(it.passkeys, (p) => `Passkey for ${p.rp_id}${p.user_name ? ` (${p.user_name})` : ""}`);
+
+  show(
+    id ? "Edit" : "New item",
+    () => (id ? item(id) : home()),
+    null,
+    form(
+      [
+        field("Name", { name: "title", value: it.title ?? "", required: true, autofocus: !it.title }),
+        field("Username", { name: "username", value: it.username ?? "" }),
+        h("label", "Password", secret),
+        action("button.plain", "Generate a new password", async () => (secret.value = await send("generate", { length: 20, symbols: true }))),
+        h("h2", "Websites and apps"),
+        sites,
+        h("button.plain", { type: "button", onclick: () => site(null).querySelector("input").focus() }, "Add a website"),
+        h("h2", "One-time codes and passkeys"),
+        [...codes, ...passkeys].map(({ box, name }) => h("label.check", box, name)),
+        field("Add a one-time code: its secret or otpauth:// address", { name: "totp" }),
+        h("label", "Notes", h("textarea", { name: "notes", rows: 3, value: it.notes ?? "" })),
+      ],
+      "Save",
+      async (values) => {
+        const associations = [];
+        for (const row of sites.children) {
+          if (row.kept) associations.push(row.kept);
+          else if (row.querySelector("input").value.trim()) {
+            associations.push(await send("website", { address: row.querySelector("input").value, exact: row.querySelector("select").value === "host" }));
+          }
+        }
+        const left = (list) => list.filter(({ box }) => box.checked).map(({ entry }) => entry);
+        const totp = left(codes);
+        if (values.totp.trim()) totp.push(await send("totp", { text: values.totp }));
+        const { title, username, password, notes } = values;
+        const saved = await send("save", { id: id ?? undefined, item: { ...it, title, username, password, notes, associations, totp, passkeys: left(passkeys) } });
+        item(saved);
+      },
+      id && h("button.danger", { type: "button", onclick: () => remove(id, it.title) }, "Delete"),
+    ),
+  );
+}
+
+function remove(id, title) {
+  show(
+    "Delete item",
+    () => item(id),
+    null,
+    h("p", "Delete ", h("strong", title), " and any passkeys in it, on all your devices? This can't be undone."),
+    h("div.buttons", action("button.danger", "Delete", async () => (await send("delete", { id }), home())), h("button", { type: "button", onclick: () => item(id) }, "Keep it")),
+  );
+}
+
+// ---- settings ----
+
+const LOCKS = [[1, "1 minute"], [5, "5 minutes"], [15, "15 minutes"], [60, "1 hour"], [240, "4 hours"], [0, "When the browser closes"]];
+
+async function settings() {
+  await show(
+    "Settings",
+    home,
+    null,
+    h(
+      "label",
+      "Lock when not used for",
+      h(
+        "select",
+        { onchange: (e) => send("settings", { lockAfter: e.target.value }).then(() => toast("Saved")) },
+        LOCKS.map(([value, name]) => h("option", { value, selected: value === state.settings.lockAfter }, name)),
+      ),
+    ),
+    h("p.quiet.small", "It also locks when your screen does, and asks for your password at least every 14 days."),
+    h(
+      "div.stack",
+      h("button", { type: "button", onclick: () => openTab("view=import") }, "Import from Bitwarden or 2FAS"),
+      h("button", { type: "button", onclick: devices }, "Devices signed in"),
+      h("button", { type: "button", onclick: () => confirm("Emergency kit", "Show it", "kit", kit) }, "Show the emergency kit"),
+      h("button.danger", { type: "button", onclick: () => confirm("Remove from this browser", "Remove", "forget", () => location.reload(), "Your account and other devices aren't affected. You'll need your emergency kit to add this browser again. Changes that haven't been sent will be lost.") }, "Remove from this browser"),
+    ),
+  );
+}
+
+function confirm(title, button, command, then, text) {
+  show(
+    title,
+    settings,
+    null,
+    text && h("p", text),
+    form([password()], button, async (values) => then(await send(command, values))),
+  );
+}
+
+async function devices() {
+  await show("Devices signed in", settings, null, h("p.quiet", "Loading…"));
+  const section = main.querySelector("section");
+  try {
+    const list = await send("devices");
+    section.replaceChildren(
+      h(
+        "ul.list",
+        list.map((d) =>
+          h(
+            "li",
+            h("div.open", h("strong", d.name, d.current ? " (this one)" : ""), h("span", `Last seen ${new Date(d.last_seen * 1000).toLocaleString()}`)),
+            !d.current && action("button.fill", "Sign out", async () => (await send("signOut", { device: d.id }), devices())),
+          ),
+        ),
+      ),
+      h("p.quiet.small", "Signing a device out stops it syncing until its owner unlocks it with the master password again. It keeps its own encrypted copy."),
+    );
+  } catch (e) {
+    section.replaceChildren(h("p.error", e.message));
+  }
+}
+
+function importer() {
+  show(
+    "Import",
+    home,
+    null,
+    h("p", "Import Bitwarden first, then 2FAS, so its codes can be matched to your logins."),
+    h(
+      "ul.quiet",
+      h("li", "Bitwarden: Tools, Export vault, format “.json (Encrypted)”, type “Password protected”."),
+      h("li", "2FAS: Settings, 2FAS Backup, Export to file, with a password."),
+    ),
+    form(
+      [
+        h("label", "Export file", h("input", { type: "file", name: "file", required: true, accept: ".json,.2fas" })),
+        field("The export's password", { type: "password", name: "password" }),
+      ],
+      "Read the file",
+      async (values) => {
+        const bytes = new Uint8Array(await values.file.arrayBuffer());
+        let text = "";
+        for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+        review(await send("preview", { file: btoa(text), password: values.password }));
+      },
+    ),
+  );
+}
+
+function review({ items, passkeys, codes, notices }) {
+  const boxes = codes.map((c, i) => c.home && { i, box: h("input", { type: "checkbox", checked: true }), text: `${c.issuer} ${c.account}: put in ${c.home}` });
+  const matched = boxes.filter(Boolean);
+  const alone = codes.length - matched.length;
+  show(
+    "Import",
+    importer,
+    null,
+    items > 0 && h("p", h("strong", `${items} items`), passkeys ? `, with ${passkeys} passkeys.` : "."),
+    codes.length > 0 && h("p", h("strong", `${codes.length} one-time codes.`), alone ? ` ${alone} will be items of their own.` : ""),
+    matched.map(({ box, text }) => h("label.check", box, text)),
+    notices.length > 0 && [h("h2", "Worth a look"), h("ul.scroll", notices.map((n) => h("li", `${n.entry || "Untitled"}: ${n.message}`)))],
+    h(
+      "div.buttons",
+      action("button.main", "Import", async () => {
+        const joined = matched.filter(({ box }) => box.checked).map(({ i }) => i);
+        const count = await send("import", { joined });
+        show("Import", home, null, h("p", `Imported ${count}. `, h("strong", "Now delete the export file"), ", and empty the bin."), h("div.buttons", h("button", { type: "button", onclick: importer }, "Import another"), h("button.main", { type: "button", onclick: home }, "Done")));
+      }),
+      h("button", { type: "button", onclick: importer }, "Cancel"),
+    ),
+  );
+}
+
+// Whatever nothing else dealt with. Locked while open is the usual one.
+addEventListener("unhandledrejection", ({ reason }) => {
+  if (reason?.code === "locked") return unlock();
+  main.querySelector("section")?.prepend(h("p.error", { role: "alert" }, reason?.message ?? String(reason)));
+});
+
+start();

@@ -63,7 +63,7 @@ pub enum Match {
 }
 
 /// "Add this site to the record?"
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Proposal {
     pub association: Association,
     /// Exactly what to show; never the page's title or an app's own name.
@@ -71,7 +71,8 @@ pub struct Proposal {
     pub warnings: Vec<Warning>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "site", rename_all = "snake_case")]
 pub enum Warning {
     /// Resembles this site, already on the record: likely phishing.
     LooksLike(String),
@@ -152,6 +153,15 @@ impl Association {
             Target::Android { package, certificates } => {
                 Self::AndroidApp { package: package.clone(), certificates: certificates.clone() }
             }
+        }
+    }
+
+    /// The host, bundle id or package.
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Website { host, .. } => host,
+            Self::IosApp { bundle_id, .. } => bundle_id,
+            Self::AndroidApp { package, .. } => package,
         }
     }
 

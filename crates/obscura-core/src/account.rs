@@ -189,6 +189,17 @@ impl Account {
         Self::protect(self.id, self.key.clone(), password, secret, kdf)
     }
 
+    /// The unlocked keys, for a client to hold in memory only (a browser
+    /// extension's background page is unloaded and reloaded while unlocked).
+    pub fn to_session(&self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new([&self.key.as_bytes()[..], self.sign_in.as_bytes()].concat())
+    }
+
+    pub fn from_session(id: Uuid, session: &[u8]) -> Result<Self> {
+        let (key, sign_in) = session.split_at_checked(32).ok_or(Error::Invalid("session"))?;
+        Ok(Self { id, key: Key::from_slice(key)?, sign_in: Key::from_slice(sign_in)? })
+    }
+
     pub fn wrap_vault_key(&self, vault: Uuid, key: &Key) -> Vec<u8> {
         envelope::seal(&self.key, VAULT, &[self.id.as_bytes(), vault.as_bytes()], key.as_bytes())
     }

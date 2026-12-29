@@ -3,8 +3,9 @@
 
 pub mod account;
 pub mod api;
-mod b64;
+pub mod b64;
 pub mod envelope;
+pub mod generate;
 pub mod item;
 pub mod kdf;
 pub mod matching;

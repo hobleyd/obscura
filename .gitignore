@@ -3,3 +3,4 @@
 *.2fas
 /exports/
 .env
+__pycache__/

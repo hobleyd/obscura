@@ -1,0 +1,227 @@
+//! Passkeys for a browser: what `navigator.credentials` would have done.
+//!
+//! `origin` must come from the browser, never from the page.
+
+use crate::Client;
+use data_encoding::BASE64URL_NOPAD;
+use obscura_core::{
+    Error, Result, Uuid,
+    item::Item,
+    matching::{Association, Scope, Target},
+    passkey::{Passkey, check_rp_id},
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use url::Url;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Choice {
+    pub item: Uuid,
+    pub title: String,
+    pub credential_id: String,
+    pub user_name: String,
+}
+
+/// The parts of a creation request that matter here. Bytes are base64url.
+#[derive(Clone, Debug, Deserialize)]
+pub struct NewPasskey {
+    pub rp_id: String,
+    pub rp_name: String,
+    pub user_id: String,
+    pub user_name: String,
+    pub display_name: String,
+    pub challenge: String,
+}
+
+/// Bytes are base64url.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Created {
+    pub credential_id: String,
+    #[serde(rename = "clientDataJSON")]
+    pub client_data_json: String,
+    pub authenticator_data: String,
+    pub attestation_object: String,
+    pub public_key: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Used {
+    pub credential_id: String,
+    #[serde(rename = "clientDataJSON")]
+    pub client_data_json: String,
+    pub authenticator_data: String,
+    pub signature: String,
+    pub user_handle: String,
+}
+
+/// In the order the specification gives, which some sites rely on.
+#[derive(Serialize)]
+struct ClientData<'a> {
+    r#type: &'a str,
+    challenge: &'a str,
+    origin: &'a str,
+    #[serde(rename = "crossOrigin")]
+    cross_origin: bool,
+}
+
+fn client_data(kind: &str, challenge: &str, origin: &Url) -> Result<Vec<u8>> {
+    let bytes = decode(challenge)?;
+    let data = ClientData {
+        r#type: kind,
+        challenge: &encode(&bytes),
+        origin: &origin.origin().ascii_serialization(),
+        cross_origin: false,
+    };
+    serde_json::to_vec(&data).map_err(|_| Error::Invalid("challenge"))
+}
+
+fn encode(bytes: &[u8]) -> String {
+    BASE64URL_NOPAD.encode(bytes)
+}
+
+fn decode(text: &str) -> Result<Vec<u8>> {
+    BASE64URL_NOPAD.decode(text.as_bytes()).map_err(|_| Error::Invalid("passkey request"))
+}
+
+fn page(origin: &str, rp_id: &str) -> Result<Url> {
+    let url = Url::parse(origin).map_err(|_| Error::RelyingParty)?;
+    check_rp_id(&url, rp_id)?;
+    Ok(url)
+}
+
+impl Client {
+    /// The passkeys that could answer. `allowed` limits them to those the site
+    /// named; empty means any.
+    pub fn passkeys(&self, origin: &str, rp_id: &str, allowed: &[String]) -> Result<Vec<Choice>> {
+        page(origin, rp_id)?;
+        let mut found = Vec::new();
+        for (id, item) in self.all() {
+            for p in &item.passkeys {
+                if p.rp_id == rp_id && (allowed.is_empty() || allowed.contains(&p.credential_id)) {
+                    found.push(Choice {
+                        item: id,
+                        title: item.title.clone(),
+                        credential_id: p.credential_id.clone(),
+                        user_name: p.user_name.clone(),
+                    });
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Makes a passkey and saves it, in `into` or a new item.
+    pub fn create_passkey(
+        &mut self,
+        origin: &str,
+        request: &NewPasskey,
+        into: Option<Uuid>,
+        verified: bool,
+        now: u64,
+    ) -> Result<Created> {
+        let url = page(origin, &request.rp_id)?;
+        let client_data = client_data("webauthn.create", &request.challenge, &url)?;
+        let user = decode(&request.user_id)?;
+        let made =
+            Passkey::create(&request.rp_id, &user, &request.user_name, &request.display_name, verified, now)?;
+        let mut item = match into {
+            Some(id) => self.get(id).ok_or(Error::Invalid("item"))?.clone(),
+            None => Item {
+                title: if request.rp_name.is_empty() { &request.rp_id } else { &request.rp_name }.clone(),
+                username: request.user_name.clone(),
+                associations: vec![Association::website(&request.rp_id, Scope::Site)?],
+                ..Item::default()
+            },
+        };
+        // A site replaces a person's passkey by making another for the same user.
+        item.passkeys.retain(|p| p.rp_id != made.passkey.rp_id || p.user_handle != made.passkey.user_handle);
+        let id = made.passkey.credential_id.clone();
+        item.passkeys.push(made.passkey);
+        self.save(into, item, now)?;
+        Ok(Created {
+            credential_id: id,
+            client_data_json: encode(&client_data),
+            authenticator_data: encode(&made.authenticator_data),
+            attestation_object: encode(&made.attestation_object),
+            public_key: encode(&made.public_key_der),
+        })
+    }
+
+    pub fn use_passkey(
+        &self,
+        origin: &str,
+        rp_id: &str,
+        challenge: &str,
+        item: Uuid,
+        credential_id: &str,
+        verified: bool,
+    ) -> Result<Used> {
+        let url = page(origin, rp_id)?;
+        let client_data = client_data("webauthn.get", challenge, &url)?;
+        let passkey = self
+            .get(item)
+            .and_then(|i| i.passkeys.iter().find(|p| p.credential_id == credential_id && p.rp_id == rp_id))
+            .ok_or(Error::RelyingParty)?;
+        let signed = passkey.sign(&Sha256::digest(&client_data).into(), verified)?;
+        Ok(Used {
+            credential_id: passkey.credential_id.clone(),
+            client_data_json: encode(&client_data),
+            authenticator_data: encode(&signed.authenticator_data),
+            signature: encode(&signed.signature),
+            user_handle: passkey.user_handle.clone(),
+        })
+    }
+
+    /// Items a new passkey for this page could join: the ones already for it.
+    pub fn passkey_homes(&self, origin: &str) -> Result<Vec<crate::Row>> {
+        let target = Target::web(origin)?;
+        Ok(self.list(Some(&target), "").into_iter().filter(|r| r.matches == 2).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use obscura_core::secret::SecretString;
+
+    #[test]
+    fn only_the_site_a_passkey_is_for_can_use_it() {
+        let (mut c, _) = Client::create("https://v.example", "x", &SecretString::new("m"), "d").unwrap();
+        let request = NewPasskey {
+            rp_id: "example.com".into(),
+            rp_name: "Example".into(),
+            user_id: encode(b"user"),
+            user_name: "me".into(),
+            display_name: "Me".into(),
+            challenge: encode(b"challenge"),
+        };
+        let at = "https://login.example.com/path?q";
+        let made = c.create_passkey(at, &request, None, false, 1).unwrap();
+        let data = String::from_utf8(decode(&made.client_data_json).unwrap()).unwrap();
+        assert_eq!(
+            data,
+            r#"{"type":"webauthn.create","challenge":"Y2hhbGxlbmdl","origin":"https://login.example.com","crossOrigin":false}"#
+        );
+        let found = c.passkeys(at, "example.com", &[]).unwrap();
+        assert_eq!((found.len(), found[0].title.as_str()), (1, "Example"));
+        assert!(c.passkeys(at, "example.com", &["other".into()]).unwrap().is_empty());
+        let (item, id) = (found[0].item, &found[0].credential_id);
+        assert!(c.use_passkey(at, "example.com", "YQ", item, id, true).is_ok());
+        for (origin, rp) in [
+            ("https://evil.net", "example.com"),
+            ("https://evil.net", "evil.net"),
+            ("http://example.com", "example.com"),
+            ("https://example.com.evil.net", "example.com"),
+        ] {
+            assert!(c.use_passkey(origin, rp, "YQ", item, id, true).is_err(), "{origin}");
+        }
+        assert!(c.passkeys("https://evil.net", "example.com", &[]).is_err());
+
+        // Made again for the same user, it replaces the first, in the same item.
+        assert_eq!(c.passkey_homes(at).unwrap().len(), 1);
+        c.create_passkey(at, &request, Some(item), false, 2).unwrap();
+        assert_eq!(c.passkeys(at, "example.com", &[]).unwrap().len(), 1);
+    }
+}

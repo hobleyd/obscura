@@ -949,6 +949,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "obscura-client"
+version = "0.1.0"
+dependencies = [
+ "data-encoding",
+ "obscura-core",
+ "serde",
+ "serde_json",
+ "sha2",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "obscura-core"
 version = "0.1.0"
 dependencies = [
@@ -1017,6 +1031,19 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "obscura-wasm"
+version = "0.1.0"
+dependencies = [
+ "data-encoding",
+ "obscura-client",
+ "obscura-core",
+ "obscura-import",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]

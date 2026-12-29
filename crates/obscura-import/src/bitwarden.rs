@@ -353,7 +353,7 @@ mod tests {
         assert_eq!((i.totp.len(), i.passkeys.len(), i.associations.len()), (1, 1, 4));
         assert_eq!(i.password_history[0].replaced, 1577836800);
         assert_eq!(i.passkeys[0].credential_id, "ABEiM0RVZneImaq7zN3u_w");
-        assert!(i.passkeys[0].sign(&[0; 32]).is_ok());
+        assert!(i.passkeys[0].sign(&[0; 32], true).is_ok());
         assert_eq!(i.matches(&Target::web("https://example.com").unwrap()), Match::Yes);
         assert_eq!(i.matches(&Target::web("https://c.example.org").unwrap()), Match::No);
         assert_eq!(i.matches(&Target::ios("ABCDE12345.com.example")), Match::NeedsConfirmation);

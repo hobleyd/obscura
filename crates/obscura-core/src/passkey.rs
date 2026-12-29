@@ -1,8 +1,9 @@
 //! Passkeys: a software WebAuthn authenticator (ES256).
 //!
 //! The private key lives inside the encrypted item, so a passkey syncs like a
-//! password does. Clients must verify the person (biometrics or the master
-//! password) before `create` or `sign`; both report that it happened.
+//! password does. The person must agree to every `create` and `sign`; `verified`
+//! says whether they also proved who they are (biometrics or the master
+//! password), and the site is told exactly that.
 
 use crate::{
     Error, Result,
@@ -22,8 +23,9 @@ use zeroize::Zeroizing;
 pub const AAGUID: [u8; 16] =
     [0x38, 0x81, 0x68, 0x1c, 0x6a, 0xe9, 0x4f, 0x16, 0xbb, 0xc0, 0xc6, 0xe2, 0x07, 0xe2, 0x8f, 0x0f];
 
-/// User present, user verified, may be backed up, is backed up.
-const FLAGS: u8 = 0x01 | 0x04 | 0x08 | 0x10;
+/// User present, may be backed up, is backed up.
+const FLAGS: u8 = 0x01 | 0x08 | 0x10;
+const VERIFIED: u8 = 0x04;
 const ATTESTED: u8 = 0x40;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +78,7 @@ impl Passkey {
         user_handle: &[u8],
         user_name: &str,
         display_name: &str,
+        verified: bool,
         now: u64,
     ) -> Result<Registration> {
         if user_handle.is_empty() || user_handle.len() > 64 {
@@ -101,7 +104,7 @@ impl Passkey {
 
         let point = key.verifying_key().to_sec1_point(false);
         let point = point.as_bytes(); // 04 | x | y
-        let mut data = authenticator_data(rp_id, FLAGS | ATTESTED);
+        let mut data = authenticator_data(rp_id, ATTESTED, verified);
         data.extend(AAGUID);
         data.extend((id.len() as u16).to_be_bytes());
         data.extend(id);
@@ -146,14 +149,14 @@ impl Passkey {
     }
 
     /// Signs in. The caller has already checked the page with `check_rp_id`.
-    pub fn sign(&self, client_data_hash: &[u8; 32]) -> Result<Assertion> {
+    pub fn sign(&self, client_data_hash: &[u8; 32], verified: bool) -> Result<Assertion> {
         let bytes = Zeroizing::new(
             BASE64URL_NOPAD
                 .decode(self.private_key.expose().as_bytes())
                 .map_err(|_| Error::Invalid("passkey"))?,
         );
         let key = SigningKey::from_slice(&bytes).map_err(|_| Error::Invalid("passkey"))?;
-        let data = authenticator_data(&self.rp_id, FLAGS);
+        let data = authenticator_data(&self.rp_id, 0, verified);
         let mut message = data.clone();
         message.extend(client_data_hash);
         let signature: Signature = key.sign(&message);
@@ -168,9 +171,9 @@ fn encode_key(key: &SigningKey) -> SecretString {
 }
 
 /// The counter stays 0, as for any synced passkey: copies can't share a count.
-fn authenticator_data(rp_id: &str, flags: u8) -> Vec<u8> {
+fn authenticator_data(rp_id: &str, extra: u8, verified: bool) -> Vec<u8> {
     let mut data = Sha256::digest(rp_id.as_bytes()).to_vec();
-    data.push(flags);
+    data.push(FLAGS | extra | if verified { VERIFIED } else { 0 });
     data.extend([0; 4]);
     data
 }
@@ -186,7 +189,7 @@ mod tests {
 
     #[test]
     fn a_relying_party_can_verify_it() {
-        let r = Passkey::create("example.com", b"user", "me", "Me", 1).unwrap();
+        let r = Passkey::create("example.com", b"user", "me", "Me", true, 1).unwrap();
         // The attestation object as an independent CBOR parser reads it.
         let Value::Map(object) = ciborium::from_reader(&r.attestation_object[..]).unwrap() else { panic!() };
         let auth =
@@ -206,7 +209,8 @@ mod tests {
 
         // Signing in, after a trip through storage.
         let stored: Passkey = serde_json::from_str(&serde_json::to_string(&r.passkey).unwrap()).unwrap();
-        let a = stored.sign(&[9; 32]).unwrap();
+        let a = stored.sign(&[9; 32], true).unwrap();
+        assert_eq!(stored.sign(&[9; 32], false).unwrap().authenticator_data[32], 0x19);
         let mut message = a.authenticator_data.clone();
         message.extend([9; 32]);
         assert_eq!(a.authenticator_data[32], 0x1d);

@@ -139,6 +139,43 @@ place of `obscura.db`, delete `obscura.db-wal` and `obscura.db-shm`, and start i
 Devices that had seen newer versions will report a rollback, which is accurate.
 Deleted items stay in old backups, still encrypted.
 
+## Browser extensions
+
+One codebase for Firefox, Chrome and Edge: plain JavaScript with no packages,
+around the Rust core built as WebAssembly. `extension/tests/flow.py` checks what
+follows in each browser.
+
+- **Who is trusted.** Only the background script holds keys or talks to the
+  server. It takes commands from the extension's own pages alone; a content
+  script can only pass on a passkey request. Nothing is `web_accessible`, the
+  content security policy allows no outside code, and no page parses HTML.
+- **No fill button inside web pages**, where a site could disguise or cover it.
+  Filling starts from the toolbar or a shortcut.
+- **What is filled.** Each frame gets a login only if its own origin matches the
+  item, so a site gets nothing by being embedded, or by embedding. Invisible
+  boxes and those marked for a new password are skipped. On another site the
+  person is shown its exact name first, and the approval covers that origin
+  only: if the page moves on meanwhile, nothing is filled or added.
+- **Passkeys.** `page.js` replaces `navigator.credentials` among the page's own
+  scripts, so it is treated as part of the page: the origin always comes from
+  the browser. Requests from a frame of another site, or a page nobody has
+  touched, are left to the browser. Approval is in a separate window whose
+  buttons don't work for its first moments, so it can't catch a stray click.
+  "User verified" is claimed only within five minutes of typing the master
+  password, and a site that requires it gets a password prompt otherwise.
+- **While unlocked**, the keys are in `storage.session`: in memory only, closed
+  to content scripts, and needed because browsers unload idle extensions. It
+  locks after 15 minutes unused (configurable), when the screen locks, when the
+  browser closes, and 14 days after the password was last typed. The times are
+  also checked on use, since timers don't run while a computer sleeps.
+- **On disk** is the sealed vault, the server address, the session token and the
+  secret key. The secret key isn't encrypted, as there's nothing to encrypt it
+  with: someone who copies the browser profile still has to guess the master
+  password, at Argon2id's price. Use disk encryption and a strong password. In
+  Firefox a content script could read this too, though web pages can't.
+- **Not done:** the clipboard isn't cleared after copying, and the lack of
+  biometric unlock means typing the master password more often.
+
 ## Web client (*planned*)
 
 The weakest client: whoever controls the server controls the code the browser
