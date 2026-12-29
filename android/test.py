@@ -16,6 +16,7 @@ import xml.etree.ElementTree as ET
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SDK = pathlib.Path(os.environ.get("ANDROID_HOME", pathlib.Path.home() / "Android/Sdk"))
 IMAGE = os.environ.get("IMAGE", "system-images;android-37.2;google_apis_playstore;x86_64")
+GRAPHICS = os.environ.get("GRAPHICS", "-gpu swiftshader_indirect").split()
 OUT = ROOT / "target/android-test"
 APP = "au.com.sharpblue.obscura.debug"
 MASTER = "correct horse battery staple"
@@ -166,9 +167,7 @@ class Emulator:
         self.log = open(OUT / "emulator.log", "w")
         self.process = subprocess.Popen(
             [SDK / "emulator/emulator", "-avd", "obscura", "-port", SERIAL.split("-")[1], "-no-window", "-no-audio", "-no-boot-anim",
-             "-no-snapshot", "-no-metrics", "-gpu", "swiftshader_indirect",
-             # Without a real graphics card, Android 17's screen compositor crashes on this one.
-             "-feature", "-ReadColorBufferDma"], env=env, stdout=self.log, stderr=self.log)
+             "-no-snapshot", "-no-metrics", *GRAPHICS], env=env, stdout=self.log, stderr=self.log)
 
     def ready(self):
         end = time.time() + 300
