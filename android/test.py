@@ -107,7 +107,7 @@ def tap(wanted, seconds=20):
 
 
 def type_in(wanted, text):
-    tap(wanted)
+    tap_below(wanted)
     # `input` breaks at spaces.
     shell("input text '%s'" % text.replace(" ", "%s"))
     # Out of the way of what's below. Without a keyboard, this would leave the page.
@@ -124,9 +124,10 @@ def scroll():
 def tap_below(wanted):
     """What may need scrolling to."""
     for _ in range(4):
-        if found := find(wanted):
-            return tap(found)
-        scroll()
+        try:
+            return tap(wait(wanted, 4))
+        except AssertionError:
+            scroll()
     raise AssertionError(f"never saw {wanted!r}")
 
 
@@ -253,11 +254,10 @@ def add(env):
         type_in("Name", name)
         type_in("Username", user)
         type_in("Password", "hunter2-test")
-            type_in("Add website", site)
-            if name == "Test site":
-            scroll()
+        type_in("Add website", site)
+        if name == "Test site":
             type_in("Add code", "JBSWY3DPEHPK3PXP")
-        tap("Save")
+        tap_below("Save")
         wait(re.compile("Used for"))
         if name == "Test site":
             assert re.fullmatch(r"\d{3} \d{3}", wait("code").text)
