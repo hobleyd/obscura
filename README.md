@@ -4,7 +4,7 @@ A self-hosted password manager for passwords, one-time codes and passkeys.
 Everything is encrypted on your devices; the server only ever holds ciphertext.
 
 > **Not ready to use.** The server and browser extensions work, but are new;
-> the phone apps don't exist yet. Nobody independent has reviewed it. Keep your current password manager.
+> the iPhone app hasn't been used on a real phone. Nobody independent has reviewed it. Keep your current password manager.
 
 ## Status
 
@@ -15,7 +15,8 @@ Everything is encrypted on your devices; the server only ever holds ciphertext.
 | Server (Docker) | written and tested, unreviewed |
 | Extensions: Firefox, Chrome, Edge | written and tested, unreviewed; not in the stores |
 | Web client | next |
-| iOS, macOS and Safari | planned |
+| iPhone and iPad: app and AutoFill | written, tested in the simulator only |
+| macOS and Safari | planned |
 | Android | planned |
 | Sharing between family members | planned |
 
@@ -23,8 +24,9 @@ Everything is encrypted on your devices; the server only ever holds ciphertext.
 
 - `crates/obscura-core`: everything clients must agree on. Builds for Linux, iOS, Android and WebAssembly.
 - `crates/obscura-import`: reads exports on the device, including password-protected ones.
-- `crates/obscura-client`: a signed-in device: its saved copy, unsent changes and syncing. `crates/obscura-wasm` offers it to browsers.
+- `crates/obscura-client`: a signed-in device: its saved copy, unsent changes and syncing. `crates/obscura-wasm` offers it to browsers and `crates/obscura-ffi` to phones.
 - `extension`: the browser extensions.
+- `apple`: the iPhone app. `Shared` is common to it and its AutoFill extension.
 - `crates/obscura-server`: the server. `compose.example.yml` shows how to run it.
 - [`docs/security.md`](docs/security.md): the threat model, the design and its known limits. Read this first.
 
@@ -56,6 +58,30 @@ cargo install --locked wasm-bindgen-cli --version 0.2.131
 On the server, `obscura-server invite <name>` makes the invitation a new account
 needs. To test in a real browser: `cargo build -p obscura-server`, then
 `extension/tests/flow.py firefox` (or `chrome`, `edge`).
+
+## iPhone app
+
+Needs iOS 26.2 or later, a Mac with Xcode, and a paid Apple developer account:
+Apple doesn't allow AutoFill with a free one.
+
+```bash
+brew install xcodegen
+echo 'DEVELOPMENT_TEAM = ABCDE12345' > apple/Local.xcconfig   # your team id
+echo 'OBSCURA_ID = com.example.obscura' >> apple/Local.xcconfig # unless it's your app
+./scripts/build-ios.sh
+xcodebuild -project apple/Obscura.xcodeproj -scheme Obscura -configuration Release \
+  -destination generic/platform=iOS -derivedDataPath target/xcode -allowProvisioningUpdates build
+xcrun devicectl list devices
+xcrun devicectl device install app --device <device-id> \
+  target/xcode/Build/Products/Release-iphoneos/Obscura.app
+```
+
+Installing again this way keeps the app's data. Then turn on AutoFill in the
+app's settings.
+
+`scripts/test-swift-engine.sh` tests what the app and its extension share, on a
+Mac or Linux. `scripts/build-ios.sh sim && scripts/test-ios.sh` runs the app in a
+simulator, down to making and using a passkey in Safari.
 
 ## Reporting a vulnerability
 

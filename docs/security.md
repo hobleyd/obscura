@@ -11,7 +11,7 @@ decided but not built.
 | Controls the server while clients use it | Cannot read or alter items, or roll a vault back for a device that has seen it. Can delete data or refuse service |
 | Sits on the network | Learns nothing beyond traffic size and timing |
 | Runs a phishing site or a lookalike app | Is never filled automatically, and is warned about if the person tries to add it |
-| Steals a locked device | Needs its hardware-protected key, then the master password or biometrics (*planned*) |
+| Steals a locked device | On a phone, needs its hardware-protected keychain, then biometrics or the master password. In a browser, the master password (see the limits below) |
 
 Not defended against: malware on an unlocked device, a malicious browser or
 operating system, a compromised Obscura release, or someone who has both the
@@ -175,6 +175,32 @@ follows in each browser.
   Firefox a content script could read this too, though web pages can't.
 - **Not done:** the clipboard isn't cleared after copying, and the lack of
   biometric unlock means typing the master password more often.
+
+## iPhone app
+
+SwiftUI around the same Rust core. The AutoFill extension is a separate process
+that iOS starts for each request; both open the same encrypted file.
+
+- **In the keychain**, for this device only and never in a backup: the secret
+  key, readable while the phone is unlocked; and the unlocked keys, readable
+  only after Face ID or Touch ID with the faces or fingers enrolled when they
+  were stored. Enrolling another makes them unreadable for good.
+- **The master password** is needed again after a restart, 14 days after it was
+  last typed, or if the clock is changed. The app enforces that, not the
+  hardware: the keychain doesn't offer such a rule.
+- **On disk** is the sealed vault, with iOS's complete file protection and left
+  out of backups. It holds no secret key.
+- **Every AutoFill request** needs Face ID or the master password, so passkeys
+  always say "user verified", truthfully. Nothing is given in the background.
+- **Where it's being filled** comes from iOS: an address, or an App ID with the
+  developer's team. iOS checks passkey sites itself. Choosing a login for
+  somewhere it isn't saved for shows the exact name first, as in the browser.
+- **Suggestions above the keyboard** need iOS to hold a list of usernames, sites
+  and passkey ids (never passwords or codes). It exists only while AutoFill is
+  on. iOS decides which to suggest, by domain, so a suggestion can appear on
+  another host of the same site even if the login is for one exact address.
+- **The app locks** 20 seconds after it's left, hides its contents in the app
+  switcher, and puts copied secrets on this phone's clipboard only, for a minute.
 
 ## Web client (*planned*)
 

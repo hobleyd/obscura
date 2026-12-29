@@ -143,7 +143,9 @@ struct ChooseView: View {
     private func button(_ row: Row) -> some View {
         TaskButton(problem: $problem) {
             if row.matches == 2 { return try await fill(row.id) }
-            offer = Offer(row: row, proposal: try await places.first.asyncMap { try await keeper.propose(row.id, $0) } ?? nil)
+            var proposal: Proposal?
+            if let place = places.first { proposal = try await keeper.propose(row.id, place) }
+            offer = Offer(row: row, proposal: proposal)
         } label: {
             RowLabel(row: row)
         }
@@ -172,12 +174,6 @@ struct ChooseView: View {
         }
         let item = try await keeper.item(id)
         provider.finish(user: item.username, password: item.password)
-    }
-}
-
-private extension Optional {
-    func asyncMap<T>(_ f: (Wrapped) async throws -> T) async rethrows -> T? {
-        if let self { try await f(self) } else { nil }
     }
 }
 
