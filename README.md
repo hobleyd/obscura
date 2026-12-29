@@ -17,7 +17,7 @@ Everything is encrypted on your devices; the server only ever holds ciphertext.
 | Web app | written and tested, unreviewed |
 | iPhone and iPad: app and AutoFill | written, tested in the simulator only |
 | macOS and Safari | planned |
-| Android | planned |
+| Android | written, being tested |
 | Sharing between family members | planned |
 
 ## Layout
@@ -26,6 +26,7 @@ Everything is encrypted on your devices; the server only ever holds ciphertext.
 - `crates/obscura-import`: reads exports on the device, including password-protected ones.
 - `crates/obscura-client`: a signed-in device: its saved copy, unsent changes and syncing. `crates/obscura-wasm` offers it to browsers and `crates/obscura-ffi` to phones.
 - `extension`: the browser extensions.
+- `android`: the Android app.
 - `web`: what the web app has in place of the extension's browser-only parts.
 - `apple`: the iPhone app. `Shared` is common to it and its AutoFill extension.
 - `crates/obscura-server`: the server. `compose.example.yml` shows how to run it.
@@ -91,6 +92,28 @@ app's settings.
 `scripts/test-swift-engine.sh` tests what the app and its extension share, on a
 Mac or Linux. `scripts/build-ios.sh sim && scripts/test-ios.sh` runs the app in a
 simulator, down to making and using a passkey in Safari.
+
+## Android app
+
+Needs Android 15 or later. To build it you need the Android SDK with NDK
+28.2.13676358, Java 17 or later, and Rust:
+
+```bash
+scripts/build-android.sh                # a debug build, or give a Gradle task
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+For a release build, make a key once and keep it: updates must be signed by the
+same one, or Android refuses them.
+
+```bash
+keytool -genkeypair -keystore ~/obscura.jks -alias obscura -keyalg EC -groupname secp256r1 -validity 10000
+export OBSCURA_KEYSTORE=~/obscura.jks OBSCURA_KEYSTORE_PASSWORD=...
+scripts/build-android.sh assembleRelease
+```
+
+Then choose Obscura as the preferred service from the app's settings.
+`android/test.py` runs it in an emulator, with passkeys and filling in Chrome.
 
 ## Reporting a vulnerability
 

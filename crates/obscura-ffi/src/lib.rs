@@ -1,4 +1,4 @@
-//! `obscura_client::facade` for Swift (and later Kotlin). There is nothing here
+//! `obscura_client::facade` for Swift and Kotlin. There is nothing here
 //! but translation and a lock.
 
 use obscura_client::{
@@ -44,6 +44,9 @@ pub struct NewCredential {
     /// base64url
     pub credential_id: String,
     pub attestation_object: Vec<u8>,
+    pub authenticator_data: Vec<u8>,
+    /// SubjectPublicKeyInfo
+    pub public_key: Vec<u8>,
 }
 
 #[derive(uniffi::Record)]
@@ -183,6 +186,10 @@ impl Vault {
         Ok(self.lock().identities()?)
     }
 
+    pub fn hints(&self) -> Outcome<String> {
+        Ok(self.lock().hints()?)
+    }
+
     pub fn passkeys(&self, rp_id: &str, allowed: Vec<String>) -> Outcome<String> {
         Ok(self.lock().passkeys_for(rp_id, &allowed)?)
     }
@@ -202,9 +209,9 @@ impl Vault {
             user_name: request.user_name,
             challenge: String::new(),
         };
-        let Registered { credential_id, attestation_object, .. } =
+        let Registered { credential_id, attestation_object, authenticator_data, public_key } =
             self.lock().register_passkey(&request, into.as_deref(), verified, now)?;
-        Ok(NewCredential { credential_id, attestation_object })
+        Ok(NewCredential { credential_id, attestation_object, authenticator_data, public_key })
     }
 
     /// `hash` is the client data's. The system has checked the site.
@@ -295,4 +302,31 @@ pub fn website(address: &str, exact: bool) -> Outcome<String> {
 #[uniffi::export]
 pub fn totp(text: &str) -> Outcome<String> {
     Ok(facade::totp(text)?)
+}
+
+// ---- Android ----
+
+#[uniffi::export]
+pub fn hinted(hints: &str, at: &str) -> Outcome<String> {
+    Ok(facade::hinted(hints, at)?)
+}
+
+#[uniffi::export]
+pub fn hinted_passkeys(hints: &str, rp_id: &str, allowed: Vec<String>) -> Outcome<String> {
+    Ok(facade::hinted_passkeys(hints, rp_id, &allowed)?)
+}
+
+#[uniffi::export]
+pub fn may_use(origin: &str, rp_id: &str) -> bool {
+    facade::may_use(origin, rp_id)
+}
+
+#[uniffi::export]
+pub fn site_trusts(links: &str, app: &str) -> bool {
+    facade::site_trusts(links, app)
+}
+
+#[uniffi::export]
+pub fn app_client_data(create: bool, challenge: &str, app: &str) -> Outcome<String> {
+    Ok(facade::app_client_data(create, challenge, app)?)
 }

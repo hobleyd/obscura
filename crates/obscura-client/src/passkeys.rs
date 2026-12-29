@@ -96,11 +96,11 @@ fn client_data(kind: &str, challenge: &str, origin: &Url) -> Result<Vec<u8>> {
     serde_json::to_vec(&data).map_err(|_| Error::Invalid("challenge"))
 }
 
-fn encode(bytes: &[u8]) -> String {
+pub(crate) fn encode(bytes: &[u8]) -> String {
     BASE64URL_NOPAD.encode(bytes)
 }
 
-fn decode(text: &str) -> Result<Vec<u8>> {
+pub(crate) fn decode(text: &str) -> Result<Vec<u8>> {
     BASE64URL_NOPAD.decode(text.as_bytes()).map_err(|_| Error::Invalid("passkey request"))
 }
 

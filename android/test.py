@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""The app in an emulator of its own, with a real server and a website that
+checks passkeys.
+
+    scripts/build-android.sh && cargo build -p obscura-server
+    android/test.py
+
+Needs the Android SDK, hardware virtualisation (/dev/kvm), about 8 GB of disk and
+python3-cryptography. IMAGE names another system image. Pictures and logs go to
+target/android-test. The emulator is deleted afterwards.
+"""
+
+import os, pathlib, re, secrets, shutil, socket, subprocess, sys, tempfile, time
+import xml.etree.ElementTree as ET
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SDK = pathlib.Path(os.environ.get("ANDROID_HOME", pathlib.Path.home() / "Android/Sdk"))
+IMAGE = os.environ.get("IMAGE", "system-images;android-37.2;google_apis_playstore;x86_64")
+OUT = ROOT / "target/android-test"
+APP = "au.com.sharpblue.obscura.debug"
+MASTER = "correct horse battery staple"
+PIN = "2580"
+SERIAL = "emulator-5590"
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def adb(*args, check=True, binary=False, timeout=60):
+    r = subprocess.run([SDK / "platform-tools/adb", "-s", SERIAL, *map(str, args)], capture_output=True, timeout=timeout)
+    if check and r.returncode:
+        raise RuntimeError(f"adb {args}: {r.stderr.decode()[:300]}")
+    return r.stdout if binary else r.stdout.decode(errors="replace").strip()
+
+
+def shell(command, **kw):
+    return adb("shell", command, **kw)
+
+
+class Node:
+    def __init__(self, x):
+        self.text = x.get("text") or ""
+        self.says = x.get("content-desc") or ""
+        self.id = (x.get("resource-id") or "").split("/")[-1]
+        self.hint = x.get("hint") or ""
+        self.kind = x.get("class", "").split(".")[-1]
+        self.package = x.get("package")
+        self.checked = x.get("checked") == "true"
+        self.enabled = x.get("enabled") == "true"
+        a, b, c, d = map(int, re.findall(r"-?\d+", x.get("bounds")))
+        self.box = (a, b, c, d)
+        self.at = ((a + c) // 2, (b + d) // 2)
+
+    def __repr__(self):
+        return f"{self.kind} {self.id!r} {self.text!r} {self.says!r} {self.box}"
+
+
+pictures = 0
+
+
+def picture(name):
+    global pictures
+    pictures += 1
+    (OUT / f"{pictures:02} {name}.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True, check=False))
+
+
+def screen():
+    for _ in range(4):
+        said = adb("exec-out", "uiautomator dump --windows /dev/tty", check=False)
+        start, end = said.find("<?xml"), said.rfind(">")
+        if start >= 0:
+            try:
+                return [Node(x) for x in ET.fromstring(said[start : end + 1]).iter("node")]
+            except ET.ParseError:
+                pass
+        time.sleep(0.5)
+    return []
+
+
+def find(wanted, nodes=None):
+    """By id or words: exact, or a pattern."""
+    for n in screen() if nodes is None else nodes:
+        for value in (n.text, n.says, n.id, n.hint):
+            if value and (wanted.fullmatch(value) if isinstance(wanted, re.Pattern) else value == wanted) and n.box[2] > n.box[0]:
+                return n
+
+
+def wait(wanted, seconds=20):
+    end = time.time() + seconds
+    while time.time() < end:
+        if found := find(wanted):
+            return found
+        time.sleep(0.3)
+    raise AssertionError(f"never saw {wanted!r}")
+
+
+def tap(wanted, seconds=20):
+    n = wanted if isinstance(wanted, Node) else wait(wanted, seconds)
+    shell(f"input tap {n.at[0]} {n.at[1]}")
+    time.sleep(0.4)
+    return n
+
+
+def type_in(wanted, text):
+    tap(wanted)
+    # `input` breaks at spaces.
+    shell("input text '%s'" % text.replace(" ", "%s"))
+
+
+def scroll():
+    shell("input swipe 500 1600 500 700 300")
+    time.sleep(0.5)
+
+
+def tap_below(wanted):
+    """What may need scrolling to."""
+    for _ in range(4):
+        if found := find(wanted):
+            return tap(found)
+        scroll()
+    raise AssertionError(f"never saw {wanted!r}")
+
+
+def finger():
+    adb("emu", "finger", "touch", "1")
+    time.sleep(0.3)
+    adb("emu", "finger", "remove", check=False)
+
+
+def through(steps, wanted, seconds=60):
+    """Goes through Android's own sheets, whose words change, until `wanted`."""
+    end = time.time() + seconds
+    pressed = {}
+    while time.time() < end:
+        nodes = screen()
+        if found := find(wanted, nodes):
+            return found
+        if find(re.compile(r"(?i)unlock obscura|touch the fingerprint sensor|use fingerprint|verify it.s you|fingerprint"), nodes):
+            finger()
+        for step in steps:
+            n = find(step, nodes)
+            if n and time.time() - pressed.get(step, 0) > 8:
+                pressed[step] = time.time()
+                picture("sheet")
+                tap(n)
+                break
+        time.sleep(0.5)
+    raise AssertionError(f"never got to {wanted!r}")
+
+
+# ---- the emulator ----
+
+
+class Emulator:
+    def __init__(self, folder):
+        self.folder = folder
+        env = dict(os.environ, ANDROID_AVD_HOME=str(folder), ANDROID_HOME=str(SDK))
+        subprocess.run([SDK / "cmdline-tools/latest/bin/avdmanager", "-s", "create", "avd", "-n", "obscura", "-k", IMAGE, "-d", "pixel_7"],
+                       input=b"no\n", env=env, check=True, capture_output=True)
+        config = folder / "obscura.avd/config.ini"
+        kept = [l for l in config.read_text().splitlines() if not l.startswith(("disk.dataPartition.size", "hw.ramSize", "hw.keyboard"))]
+        config.write_text("\n".join(kept + ["disk.dataPartition.size=4G", "hw.ramSize=4096", "hw.keyboard=yes", ""]))
+        self.log = open(OUT / "emulator.log", "w")
+        self.process = subprocess.Popen(
+            [SDK / "emulator/emulator", "-avd", "obscura", "-port", SERIAL.split("-")[1], "-no-window", "-no-audio", "-no-boot-anim",
+             "-no-snapshot", "-no-metrics", "-gpu", "swiftshader_indirect"], env=env, stdout=self.log, stderr=self.log)
+
+    def ready(self):
+        end = time.time() + 300
+        while time.time() < end:
+            if self.process.poll() is not None:
+                raise RuntimeError("the emulator stopped: see emulator.log")
+            if adb("shell", "getprop sys.boot_completed", check=False) == "1":
+                return
+            time.sleep(2)
+        raise RuntimeError("the emulator didn't start")
+
+    def stop(self):
+        adb("emu", "kill", check=False)
+        try:
+            self.process.wait(30)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+
+
+def enrol():
+    """A screen lock and a finger, through Android's settings."""
+    shell(f"locksettings set-pin {PIN}")
+    shell("am start -W -a android.settings.FINGERPRINT_ENROLL")
+    end = time.time() + 120
+    while time.time() < end:
+        nodes = screen()
+        if find(re.compile(r"(?i)fingerprint added.*|.*added"), nodes):
+            tap(find(re.compile(r"(?i)done|next"), nodes) or nodes[0])
+            return shell("input keyevent HOME")
+        # Only the field where the PIN goes.
+        if any(n.kind == "EditText" for n in nodes) or find(re.compile(r"(?i)(re-?)?enter your (device )?pin.*"), nodes):
+            shell(f"input text {PIN}")
+            shell("input keyevent ENTER")
+        elif n := find(re.compile(r"(?i)i agree|agree|more|next|start|continue|ok"), nodes):
+            tap(n)
+        else:
+            finger()
+        time.sleep(0.7)
+    picture("no finger")
+    raise AssertionError("couldn't enrol a finger")
+
+
+# ---- the steps ----
+
+
+def step(name):
+    def wrap(run):
+        run.title = name
+        return run
+    return wrap
+
+
+@step("make an account, with a finger to unlock it")
+def create(env):
+    shell(f"am start -W -n {APP}/obscura.app.MainActivity")
+    tap("I have an invitation")
+    type_in("Server", env["server"])
+    type_in("Invitation", env["invite"])
+    shell("input keyevent ESCAPE")
+    type_in("Master password", MASTER)
+    type_in("Again", MASTER)
+    shell("input keyevent ESCAPE")
+    tap_below("Create account")
+    through([], "kit Secret key", 40)
+    env["secret"] = wait("kit Secret key").text
+    picture("kit")
+    tap_below("tick")
+    tap("Done")
+    wait(re.compile("Nothing here yet.*"))
+    assert not find("status"), "not synced"
+
+
+@step("add a login with a code")
+def add(env):
+    for name, user, site in [("Test site", "me", env["site"]), ("Plain site", "plain", "https://localhost")]:
+        tap("Add")
+        type_in("Name", name)
+        type_in("Username", user)
+        type_in("Password", "hunter2-test")
+        shell("input keyevent ESCAPE")
+        type_in("Add website", site)
+        shell("input keyevent ESCAPE")
+        if name == "Test site":
+            scroll()
+            type_in("Add code", "JBSWY3DPEHPK3PXP")
+        tap("Save")
+        wait(re.compile("Used for"))
+        if name == "Test site":
+            assert re.fullmatch(r"\d{3} \d{3}", wait("code").text)
+            assert find("value Password").text == "•" * 10
+        picture("item")
+        tap("Back")
+    wait("Plain site")
+    picture("home")
+
+
+@step("lock when left, and unlock with a finger")
+def lock(env):
+    shell("input keyevent HOME")
+    time.sleep(7)
+    shell(f"am start -W -n {APP}/obscura.app.MainActivity")
+    wait("master")
+    picture("locked")
+    through([], "Test site")
+
+
+@step("be Android's choice for passkeys and passwords")
+def choose(env):
+    for key, service in [("credential_service", "CredentialsService"), ("credential_service_primary", "CredentialsService"), ("autofill_service", "FillService")]:
+        shell(f"settings put secure {key} {APP}/obscura.app.{service}")
+    tap("Settings")
+    wait("filling")
+    picture("settings")
+
+
+def browse(url):
+    shell(f"am start -W -a android.intent.action.VIEW -d '{url}' com.android.chrome")
+
+
+@step("make a passkey in Chrome, and sign in with it")
+def passkey(env):
+    # Chrome asks new people things; this skips them.
+    shell("am set-debug-app --persistent com.android.chrome")
+    shell("echo 'chrome --disable-fre --no-first-run --no-default-browser-check' > /data/local/tmp/chrome-command-line")
+    browse(env["site"] + "/passkey")
+    skip = [re.compile("(?i)use without an account|no thanks|not now|got it|dismiss")]
+    through(skip, "Make passkey", 90)
+    tap("Make passkey")
+    save = through([re.compile("(?i)continue|create|save|create passkey|save passkey"), *skip], "Save as a new item")
+    picture("make")
+    tap(save)
+    through(skip, "Made it", 30)
+    tap("Use passkey")
+    through([re.compile("(?i)continue|sign.?in|use passkey"), re.compile(r"me@example\.com"), *skip], "Signed in")
+    picture("signed in")
+
+
+@step("fill a password in Chrome")
+def fill(env):
+    browse(env["site"] + "/login")
+    tap("User", 30)
+    time.sleep(2)
+    picture("suggestions")
+    through([re.compile("Obscura|me")], re.compile("Test site"), 40)
+    tap("Test site")
+    time.sleep(3)
+    picture("filled")
+    tap("Go")
+    through([], "Welcome me", 20)
+
+
+@step("see the passkey in the app")
+def seen(env):
+    shell(f"am start -W -n {APP}/obscura.app.MainActivity")
+    through([re.compile("Back")], "Test site")
+    wait("localhost")
+    picture("home again")
+
+
+STEPS = [create, add, lock, choose, passkey, fill, seen]
+
+
+def main():
+    shutil.rmtree(OUT, ignore_errors=True)
+    OUT.mkdir(parents=True)
+    failed = []
+    running = []
+    with tempfile.TemporaryDirectory(prefix="obscura-android-") as temp:
+        temp = pathlib.Path(temp)
+        emulator = Emulator(temp)
+        try:
+            port, site = free_port(), free_port()
+            key = temp / "key"
+            key.write_text(secrets.token_hex(32))
+            env = dict(server=f"http://127.0.0.1:{port}", site=f"http://localhost:{site}")
+            serving = dict(os.environ, OBSCURA_ORIGIN=env["server"], OBSCURA_LISTEN=f"127.0.0.1:{port}",
+                           OBSCURA_DB=str(temp / "o.db"), OBSCURA_KEY_FILE=str(key))
+            binary = ROOT / "target/debug/obscura-server"
+            running += [subprocess.Popen([binary], env=serving, stdout=open(OUT / "server.log", "w"), stderr=subprocess.STDOUT),
+                        subprocess.Popen([sys.executable, ROOT / "apple/UITests/site.py", str(site)], stdout=open(OUT / "site.log", "w"), stderr=subprocess.STDOUT)]
+            emulator.ready()
+            print("emulator ready", flush=True)
+            env["invite"] = subprocess.run([binary, "invite", "Test"], env=serving, capture_output=True, text=True, check=True).stdout.strip()
+            for p in (port, site):
+                adb("reverse", f"tcp:{p}", f"tcp:{p}")
+            shell("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; settings put secure show_ime_with_hard_keyboard 0")
+            print("Chrome", shell("dumpsys package com.android.chrome | grep -m1 versionName"), flush=True)
+            enrol()
+            adb("install", "-r", ROOT / "android/app/build/outputs/apk/debug/app-debug.apk", timeout=180)
+            for s in STEPS:
+                try:
+                    s(env)
+                    print(" ", s.title, flush=True)
+                except Exception as e:
+                    print("FAILED", s.title, "-", repr(e)[:300], flush=True)
+                    picture("FAILED " + s.__name__)
+                    (OUT / f"{pictures:02} {s.__name__}.txt").write_text("\n".join(map(repr, screen())))
+                    failed.append(s.title)
+                    if s is create:
+                        break
+        finally:
+            (OUT / "logcat.txt").write_text(adb("logcat", "-d", check=False))
+            emulator.stop()
+            for p in running:
+                p.terminate()
+    print("FAILED: " + ", ".join(failed) if failed else "all passed")
+    sys.exit(bool(failed))
+
+
+if __name__ == "__main__":
+    main()

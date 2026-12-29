@@ -100,6 +100,13 @@ impl Target {
         let (team_id, bundle_id) = split_app_id(app_id);
         Self::Ios { bundle_id, team_id }
     }
+
+    /// `package:HEX,HEX`: a package and the SHA-256s of its signers, if known.
+    pub fn android(app: &str) -> Self {
+        let (package, signers) = app.split_once(':').unwrap_or((app, ""));
+        let certificates = signers.split(',').filter(|c| !c.is_empty()).map(str::to_lowercase).collect();
+        Self::Android { package: package.into(), certificates }
+    }
 }
 
 pub fn split_app_id(app_id: &str) -> (Option<String>, String) {

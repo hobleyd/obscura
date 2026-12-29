@@ -16,7 +16,7 @@ name = "uniffi-bindgen"
 required-features = ["bindgen"]
 
 [features]
-# Only for the command that writes the Swift (and later Kotlin) side.
+# Only for the command that writes the Swift or Kotlin side.
 bindgen = ["uniffi/cli"]
 
 # Not the workspace's lints: UniFFI's generated glue needs `unsafe`.

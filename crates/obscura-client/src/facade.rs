@@ -2,11 +2,13 @@
 //! obscura-wasm, the phone apps through obscura-ffi), so that they all follow
 //! the same rules. Structured values cross as JSON; `now` is Unix seconds.
 //!
-//! `at` says where something is wanted: a page's address, or `ios:` and an
-//! App ID. It must come from the browser or the system.
+//! `at` says where something is wanted: a page's address, `ios:` and an App ID,
+//! or `android:package:` and its signers' SHA-256s. It must come from the
+//! browser or the system.
 
 use crate::{
     Client, Joining,
+    hints::{self, Hint},
     passkeys::{NewPasskey, Registered, Signed},
 };
 use data_encoding::BASE64;
@@ -71,9 +73,12 @@ fn target(at: &str) -> Option<Target> {
 }
 
 fn need(at: &str) -> Outcome<Target> {
-    Ok(match at.strip_prefix("ios:") {
-        Some(app) => Target::ios(app),
-        None => Target::web(at)?,
+    Ok(if let Some(app) = at.strip_prefix("ios:") {
+        Target::ios(app)
+    } else if let Some(app) = at.strip_prefix("android:") {
+        Target::android(app)
+    } else {
+        Target::web(at)?
     })
 }
 
@@ -347,6 +352,12 @@ impl Obscura {
         to_json(&found)
     }
 
+    /// For `hinted`, while the vault is locked. No secrets, but it does say who
+    /// has accounts where: keep it encrypted.
+    pub fn hints(&self) -> Outcome<String> {
+        to_json(&self.client.hints())
+    }
+
     // ---- importing ----
 
     /// Reads an export and says what's in it. Nothing is saved until `import`.
@@ -411,6 +422,28 @@ impl Obscura {
         self.client.import(items)?;
         Ok(count)
     }
+}
+
+/// The logins for this place exactly, from `hints`.
+pub fn hinted(hints: &str, at: &str) -> Outcome<String> {
+    let Some(target) = target(at) else { return Ok("[]".into()) };
+    to_json(&hints::logins(&from_json::<Vec<Hint>>(hints)?, &target))
+}
+
+/// `passkeys_for`, from `hints`.
+pub fn hinted_passkeys(hints: &str, rp_id: &str, allowed: &[String]) -> Outcome<String> {
+    to_json(&hints::passkeys(&from_json::<Vec<Hint>>(hints)?, rp_id, allowed))
+}
+
+/// Whether a site's `/.well-known/assetlinks.json` lets this app, given as
+/// `at`, use its passkeys.
+pub fn site_trusts(links: &str, app: &str) -> bool {
+    target(app).is_some_and(|t| crate::android::site_trusts(links, &t))
+}
+
+/// What an Android app's passkey request signs, as JSON.
+pub fn app_client_data(create: bool, challenge: &str, app: &str) -> Outcome<String> {
+    Ok(crate::android::client_data(create, challenge, &need(app)?)?)
 }
 
 /// A new device for an account that exists; see `Client::join`.
@@ -512,6 +545,40 @@ mod tests {
         assert!(o.sign_passkey("example.com", &made.credential_id, &[0; 31], true).is_err());
         assert!(o.passkeys_for("evil.net", &[]).unwrap() == "[]");
         assert!(!o.identities().unwrap().contains("private_key"));
+    }
+
+    #[test]
+    fn hints_find_what_the_vault_would_and_hold_no_secrets() {
+        let mut o = new();
+        let id =
+            o.save(None, r#"{"title":"T","username":"me","password":"hunter2","notes":"n0te"}"#, 1).unwrap();
+        let app = "android:com.example:AB12";
+        o.associate(&id, app, 2).unwrap();
+        o.associate(&id, "https://example.com", 2).unwrap();
+        let request = NewPasskey {
+            rp_id: "example.com".into(),
+            rp_name: String::new(),
+            user_id: "dXNlcg".into(),
+            user_name: "me".into(),
+            display_name: "me".into(),
+            challenge: String::new(),
+        };
+        let made = o.register_passkey(&request, Some(&id), true, 3).unwrap();
+        let hints = o.hints().unwrap();
+        for secret in ["hunter2", "n0te", "private_key"] {
+            assert!(!hints.contains(secret));
+        }
+        for at in ["https://example.com/login", "android:com.example:cd,ab12"] {
+            assert!(hinted(&hints, at).unwrap().contains(&id), "{at}");
+        }
+        for at in
+            ["https://evil.net", "http://example.com", "android:com.example:cd", "android:com.example", "x"]
+        {
+            assert_eq!(hinted(&hints, at).unwrap(), "[]", "{at}");
+        }
+        assert!(hinted_passkeys(&hints, "example.com", &[]).unwrap().contains(&made.credential_id));
+        assert_eq!(hinted_passkeys(&hints, "example.com", &["other".into()]).unwrap(), "[]");
+        assert_eq!(hinted_passkeys(&hints, "example.net", &[]).unwrap(), "[]");
     }
 
     #[test]

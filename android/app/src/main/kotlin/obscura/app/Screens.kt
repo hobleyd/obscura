@@ -1,0 +1,557 @@
+package obscura.app
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.credentials.CredentialManager
+import android.content.ComponentName
+import android.net.Uri
+import android.os.Build
+import android.print.PrintAttributes
+import android.print.PrintManager
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.text.format.DateUtils
+import android.view.autofill.AutofillManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Row as Line
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import java.io.IOException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import obscura.core.generate
+import obscura.core.totp
+import obscura.core.website
+import org.json.JSONObject
+
+@Composable
+fun Root(model: Model) {
+    val back: () -> Unit = { model.path.removeLastOrNull() }
+    val to: (Page) -> Unit = { model.path.add(it) }
+    val page = model.path.lastOrNull()
+    when {
+        model.stage == Model.Stage.NEW -> when (page) {
+            Page.Create -> CreateScreen(model, back)
+            Page.Join -> JoinScreen(model, back)
+            else -> WelcomeScreen(to)
+        }
+        model.stage == Model.Stage.KIT -> KitScreen(model, model.firstKit!!, null)
+        !model.unlocked -> UnlockScreen(model.keeper) { model.opened() }
+        page == null -> HomeScreen(model, to)
+        page is Page.Show -> ItemScreen(model, page.id, back, to)
+        page is Page.Edit -> EditScreen(model, page.id, back)
+        page is Page.ShowKit -> KitScreen(model, page.kit, back)
+        page == Page.Settings -> SettingsScreen(model, back, to)
+        page == Page.Devices -> DevicesScreen(model, back)
+        page == Page.Import -> ImportScreen(model, back)
+        page == Page.AskKit -> PasswordScreen("Emergency kit", "Show it", null, back) {
+            val kit = model.keeper.kit(it)
+            model.path[model.path.lastIndex] = Page.ShowKit(kit)
+        }
+        page == Page.Remove -> PasswordScreen(
+            "Remove from this phone", "Remove",
+            "Your account and other devices aren't affected. You'll need your emergency kit to add this phone again. " +
+                "Changes that haven't been sent will be lost.", back,
+        ) {
+            model.keeper.forget(it)
+            model.forgotten()
+        }
+    }
+}
+
+// ---- setting up ----
+
+@Composable
+private fun WelcomeScreen(to: (Page) -> Unit) = Screen("Obscura") {
+    Note("Your passwords are encrypted on this phone before they're sent to your server, which can't read them.")
+    Choose("I have an invitation", "Make a new account") { to(Page.Create) }
+    HorizontalDivider()
+    Choose("I already use Obscura", "Add this phone, using your emergency kit") { to(Page.Join) }
+}
+
+@Composable
+private fun CreateScreen(model: Model, back: () -> Unit) {
+    var server by remember { mutableStateOf("") }
+    var invite by remember { mutableStateOf("") }
+    var device by remember { mutableStateOf(Build.MODEL) }
+    var password by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    val activity = LocalActivity.current as Activity
+    val doing = doing()
+    Screen("New account", back) {
+        Wrong(doing.problem)
+        Field("Server", server, { server = it }, "https://vault.example", KeyboardType.Uri)
+        Field("Invitation", invite, { invite = it })
+        Field("Device name", device, { device = it })
+        Field("Master password", password, { password = it }, secret = true)
+        Field("Master password again", again, { again = it }, secret = true, tag = "Again")
+        Note("At least 12 characters: four or more random words are strong and easy to type. No one can reset it for you.")
+        Do("Create account", doing, listOf(server, invite, device, password).all { it.isNotEmpty() }) {
+            if (password.length < 12) throw Problem("The master password needs at least 12 characters.")
+            if (password != again) throw Problem("The two passwords are different.")
+            model.firstKit = model.keeper.create(server, invite, password, device)
+            model.stage = Model.Stage.KIT
+            model.keeper.keepQuick(activity)
+        }
+    }
+}
+
+@Composable
+private fun JoinScreen(model: Model, back: () -> Unit) {
+    var server by remember { mutableStateOf("") }
+    var account by remember { mutableStateOf("") }
+    var secret by remember { mutableStateOf("") }
+    var device by remember { mutableStateOf(Build.MODEL) }
+    var password by remember { mutableStateOf("") }
+    val activity = LocalActivity.current as Activity
+    val doing = doing()
+    Screen("Add this phone", back) {
+        Wrong(doing.problem)
+        Heading("From your emergency kit")
+        Field("Server", server, { server = it }, "https://vault.example", KeyboardType.Uri)
+        Field("Account id", account, { account = it }, mono = true)
+        Field("Secret key", secret, { secret = it }, "OB1-…", mono = true)
+        Heading("And")
+        Field("Master password", password, { password = it }, secret = true)
+        Field("Device name", device, { device = it })
+        Do("Add this phone", doing, listOf(server, account, secret, device, password).all { it.isNotEmpty() }) {
+            model.keeper.join(server, account, secret, password, device)
+            model.keeper.keepQuick(activity)
+            model.opened()
+        }
+    }
+}
+
+@Composable
+private fun KitScreen(model: Model, kit: Kit, back: (() -> Unit)?) {
+    val activity = LocalActivity.current as Activity
+    val doing = doing()
+    var saved by remember { mutableStateOf(false) }
+    Screen("Emergency kit", back) {
+        kit.lines.forEach { (name, value) ->
+            Column {
+                Note(name)
+                SelectionContainer { Text(value, Modifier.testTag("kit $name"), fontFamily = FontFamily.Monospace) }
+            }
+        }
+        Note("You need this and your master password to use Obscura anywhere new. Without it, your passwords can't be recovered by anyone.")
+        TextButton({ print(activity, kit) }) { Text("Print") }
+        if (back == null) {
+            Tick("I've printed this or written it down, and put it somewhere safe", saved) { saved = it }
+            Do("Done", doing, saved) { model.opened() }
+        }
+    }
+}
+
+@Composable
+private fun Tick(words: String, on: Boolean, tag: String = "tick", detail: String = "", change: (Boolean) -> Unit) = Line(
+    Modifier.fillMaxWidth().toggleable(on, role = Role.Checkbox, onValueChange = change).testTag(tag),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Checkbox(on, null, Modifier.padding(end = 12.dp))
+    Column {
+        Text(words)
+        if (detail.isNotEmpty()) Note(detail)
+    }
+}
+
+private fun print(activity: Activity, kit: Kit) {
+    val rows = kit.lines.joinToString("") { (name, value) -> "<p>$name<br><b style='font-family:monospace'>$value</b></p>" }
+    val page = WebView(activity)
+    page.webViewClient = object : WebViewClient() {
+        override fun onPageFinished(view: WebView, url: String) {
+            activity.getSystemService(PrintManager::class.java)
+                .print("Obscura emergency kit", view.createPrintDocumentAdapter("Obscura emergency kit"), PrintAttributes.Builder().build())
+        }
+    }
+    // Nothing here needs scripts, which are off, or the network.
+    page.settings.blockNetworkLoads = true
+    page.loadDataWithBaseURL(null, "<h1>Obscura emergency kit</h1>$rows" +
+        "<p>Master password (by hand, if you wish)<br><br>______________________________</p>" +
+        "<p>With this and the master password, anyone can read everything in the vault.</p>", "text/html", "utf-8", null)
+}
+
+// ---- the list ----
+
+@Composable
+private fun HomeScreen(model: Model, to: (Page) -> Unit) {
+    LaunchedEffect(model.search) { model.reload() }
+    Screen("Obscura", scrolls = false, actions = {
+        TextButton({ to(Page.Settings) }) { Text("Settings") }
+        TextButton({ to(Page.Edit(null)) }) { Text("Add") }
+    }) {
+        StatusNote(model)
+        Field("Search", model.search, { model.search = it })
+        if (model.rows.isEmpty()) {
+            Note(if (model.search.isEmpty()) "Nothing here yet. Add a login, or import from Bitwarden or 2FAS in Settings." else "Nothing matches.")
+        }
+        LazyColumn { items(model.rows, { it.id }) { row -> Choose(row.name, row.detail) { to(Page.Show(row.id)) } } }
+    }
+}
+
+@Composable
+private fun StatusNote(model: Model) {
+    val status = model.status
+    val words = when {
+        !status.online -> {
+            val from = status.at?.let { " from ${time(it)}" } ?: ""
+            val waiting = when (model.unsent) {
+                0 -> ""
+                1 -> " 1 change will be sent when it's back."
+                else -> " ${model.unsent} changes will be sent when it's back."
+            }
+            "The server can't be reached. You're using the copy saved here$from.$waiting"
+        }
+        status.problem != null -> "Not syncing: ${status.problem}"
+        status.conflict -> "An item was changed in two places. Look for “(conflicting copy)”."
+        else -> return
+    }
+    val colors = MaterialTheme.colorScheme
+    Text(
+        words, Modifier.fillMaxWidth().background(colors.tertiaryContainer, RoundedCornerShape(12.dp)).padding(12.dp).testTag("status"),
+        color = colors.onTertiaryContainer, style = MaterialTheme.typography.bodyMedium,
+    )
+}
+
+private fun time(at: Long) = DateUtils.getRelativeTimeSpanString(at, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
+
+@Composable
+private fun PasswordScreen(title: String, button: String, note: String?, back: () -> Unit, run: suspend (String) -> Unit) {
+    var password by remember { mutableStateOf("") }
+    val doing = doing()
+    Screen(title, back) {
+        Wrong(doing.problem)
+        if (note != null) Note(note)
+        Field("Master password", password, { password = it }, secret = true, go = { doing.run { run(password) } })
+        Do(button, doing, password.isNotEmpty(), tag = "go") { run(password) }
+    }
+}
+
+// ---- one item ----
+
+@Composable
+private fun ItemScreen(model: Model, id: String, back: () -> Unit, to: (Page) -> Unit) {
+    var item by remember { mutableStateOf<Item?>(null) }
+    val doing = doing()
+    // Again after an edit or a sync.
+    LaunchedEffect(model.rows) { doing.run { item = model.keeper.item(id) } }
+    val it = item
+    Screen(it?.title?.ifEmpty { "Untitled" } ?: "", back, actions = { TextButton({ to(Page.Edit(id)) }) { Text("Edit") } }) {
+        Wrong(doing.problem)
+        if (it == null) return@Screen
+        if (it.username.isNotEmpty()) Value(model, "Username", it.username)
+        if (it.password.isNotEmpty()) Value(model, "Password", it.password, true)
+        if (it.totp.isNotEmpty()) Codes(model, id)
+        if (it.places.isNotEmpty()) Heading("Used for")
+        it.places.forEach { p -> describe(p).let { (name, detail) -> Two(name, detail) } }
+        if (it.passkeys.isNotEmpty()) Heading("Passkeys")
+        it.passkeys.forEach { p -> Two(p.optString("rp_id"), p.optString("user_name")) }
+        if (it.fields.isNotEmpty()) Heading("More")
+        it.fields.forEach { f -> Value(model, f.optString("name"), f.optString("value"), f.optBoolean("hidden")) }
+        if (it.notes.isNotEmpty()) {
+            Heading("Notes")
+            SelectionContainer { Text(it.notes) }
+        }
+        if (it.history.isNotEmpty()) Heading("Earlier passwords")
+        it.history.forEach { old ->
+            val until = DateUtils.formatDateTime(LocalContext.current, old.optLong("replaced") * 1000, DateUtils.FORMAT_SHOW_YEAR)
+            Value(model, "Until $until", old.optString("password"), true)
+        }
+    }
+}
+
+@Composable
+private fun Value(model: Model, name: String, value: String, secret: Boolean = false) {
+    var shown by remember { mutableStateOf(!secret) }
+    Between {
+        Column(Modifier.weight(1f)) {
+            Note(name)
+            Text(
+                if (shown) value else "••••••••••", Modifier.testTag("value $name"),
+                fontFamily = if (secret) FontFamily.Monospace else null,
+            )
+        }
+        if (secret) TextButton({ shown = !shown }) { Text(if (shown) "Hide" else "Show") }
+        Copy(model, value)
+    }
+}
+
+@Composable
+private fun Copy(model: Model, value: String) {
+    var copied by remember { mutableStateOf(false) }
+    if (copied) LaunchedEffect(Unit) { delay(2000); copied = false }
+    TextButton({ model.copy(value); copied = true }) { Text(if (copied) "Copied" else "Copy") }
+}
+
+@Composable
+private fun Codes(model: Model, id: String) {
+    var codes by remember { mutableStateOf(emptyList<Code>()) }
+    LaunchedEffect(id) {
+        while (true) {
+            try { codes = model.keeper.codes(id) } catch (_: Problem) { }
+            delay(1000)
+        }
+    }
+    codes.forEach { code ->
+        Between {
+            Column(Modifier.weight(1f)) {
+                Note("One-time code")
+                Text(code.spaced, Modifier.testTag("code"), style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Monospace)
+            }
+            Note("${code.left} s")
+            Copy(model, code.code)
+        }
+    }
+}
+
+@Composable
+private fun EditScreen(model: Model, id: String?, back: () -> Unit) {
+    // Changing the item makes a copy, which is what redraws the screen.
+    var item by remember { mutableStateOf<Item?>(if (id == null) Item() else null) }
+    var address by remember { mutableStateOf("") }
+    var exact by remember { mutableStateOf(false) }
+    var secret by remember { mutableStateOf("") }
+    var deleting by remember { mutableStateOf(false) }
+    val doing = doing()
+    fun set(change: Item.() -> Unit) { item = item!!.copy().apply(change) }
+    LaunchedEffect(id) { if (id != null && item == null) doing.run { item = model.keeper.item(id) } }
+    Screen(if (id == null) "New item" else "Edit", back, "Cancel", actions = {
+        TextButton({
+            doing.run {
+                val new = item!!.copy()
+                if (address.isNotEmpty()) new.places += JSONObject(website(address, exact))
+                if (secret.isNotEmpty()) new.totp += JSONObject(totp(secret))
+                val saved = model.keeper.save(id, new)
+                model.path.clear()
+                model.path.add(Page.Show(saved))
+                model.changed()
+            }
+        }, enabled = !doing.busy && !item?.title.isNullOrEmpty()) { Text("Save") }
+    }) {
+        Wrong(doing.problem)
+        val it = item ?: return@Screen
+        Field("Name", it.title, { new -> set { title = new } }, words = true)
+        Field("Username", it.username, { new -> set { username = new } }, kind = KeyboardType.Email)
+        // Shown, as a password being changed should be; its keyboard learns nothing.
+        Field("Password", it.password, { new -> set { password = new } }, kind = KeyboardType.Password, mono = true)
+        TextButton({ set { password = generate(20u, true) } }) { Text("Generate a new password") }
+
+        Heading("Websites and apps")
+        it.places.forEachIndexed { i, p ->
+            val (name, detail) = describe(p)
+            Removable(name, detail) { set { places = places.filterIndexed { n, _ -> n != i } } }
+        }
+        Field("Add website", address, { new -> address = new }, "example.com", KeyboardType.Uri)
+        if (address.isNotEmpty()) Tick("This address only, not its subdomains", exact) { on -> exact = on }
+        Note("To add an app, fill this login in it: Obscura offers to remember it.")
+
+        Heading("One-time codes and passkeys")
+        it.totp.forEachIndexed { i, t ->
+            Removable("One-time code", t.optString("issuer")) { set { totp = totp.filterIndexed { n, _ -> n != i } } }
+        }
+        it.passkeys.forEachIndexed { i, p ->
+            Removable("Passkey", p.optString("rp_id")) { set { passkeys = passkeys.filterIndexed { n, _ -> n != i } } }
+        }
+        Field("Add code", secret, { new -> secret = new }, "Secret or otpauth://", mono = true)
+
+        Heading("Notes")
+        Field("Notes", it.notes, { new -> set { notes = new } }, lines = 3, words = true)
+        if (id != null) TextButton({ deleting = true }) { Text("Delete item", color = MaterialTheme.colorScheme.error) }
+    }
+    if (deleting) AlertDialog(
+        { deleting = false }, title = { Text("Delete this item?") },
+        text = { Text("It goes from all your devices, with any passkeys in it.") },
+        dismissButton = { TextButton({ deleting = false }) { Text("Cancel") } },
+        confirmButton = {
+            TextButton({
+                deleting = false
+                doing.run {
+                    model.keeper.delete(id!!)
+                    model.path.clear()
+                    model.changed()
+                }
+            }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+        },
+    )
+}
+
+@Composable
+private fun Removable(name: String, detail: String, remove: () -> Unit) = Between {
+    Column(Modifier.weight(1f)) { Two(name, detail) }
+    TextButton(remove) { Text("Remove") }
+}
+
+// ---- settings ----
+
+/** Whether Android asks Obscura for passkeys, and for passwords. */
+private fun fills(context: Context): Pair<Boolean, Boolean> = Pair(
+    context.getSystemService(CredentialManager::class.java)
+        ?.isEnabledCredentialProviderService(ComponentName(context, CredentialsService::class.java)) ?: false,
+    context.getSystemService(AutofillManager::class.java)?.hasEnabledAutofillServices() ?: false,
+)
+
+@Composable
+private fun SettingsScreen(model: Model, back: () -> Unit, to: (Page) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var on by remember { mutableStateOf(false to false) }
+    LifecycleResumeEffect(Unit) {
+        on = fills(context)
+        onPauseOrDispose { }
+    }
+    val (passkeys, passwords) = on
+    Screen("Settings", back) {
+        Heading("Filling in other apps")
+        if (passkeys && passwords) {
+            Text("On for passkeys and passwords", Modifier.testTag("filling"))
+        } else {
+            Note(
+                when {
+                    passkeys -> "On for passkeys, but not passwords."
+                    passwords -> "On for passwords, but not passkeys."
+                    else -> "Choose Obscura as your preferred service, to use its passkeys, passwords and codes."
+                }
+            )
+            val uri = Uri.fromParts("package", context.packageName, null)
+            TextButton({ context.startActivity(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, uri)) }, Modifier.testTag("fill")) {
+                Text("Turn on")
+            }
+        }
+        Note("In Chrome, also choose Settings, Autofill services, Autofill using another service.")
+        HorizontalDivider()
+        Choose("Import from Bitwarden or 2FAS", "") { to(Page.Import) }
+        Choose("Devices signed in", "") { to(Page.Devices) }
+        Choose("Show the emergency kit", "") { to(Page.AskKit) }
+        HorizontalDivider()
+        Choose("Lock now", "") { scope.launch { model.lock() } }
+        Choose("Remove from this phone", "") { to(Page.Remove) }
+        Note("Obscura locks ${Model.GRACE / 1000} seconds after you leave it.")
+    }
+}
+
+@Composable
+private fun DevicesScreen(model: Model, back: () -> Unit) {
+    var devices by remember { mutableStateOf(emptyList<Device>()) }
+    val doing = doing()
+    LaunchedEffect(Unit) { doing.run { devices = model.keeper.devices() } }
+    Screen("Devices signed in", back) {
+        Wrong(doing.problem)
+        devices.forEach { device ->
+            Between {
+                Column(Modifier.weight(1f)) {
+                    Two(if (device.current) "${device.name} (this one)" else device.name, "Last seen ${time(device.seen * 1000)}")
+                }
+                if (!device.current) TextButton({
+                    doing.run {
+                        model.keeper.signOut(device.id)
+                        devices = model.keeper.devices()
+                    }
+                }, enabled = !doing.busy) { Text("Sign out") }
+            }
+        }
+        if (devices.isNotEmpty()) {
+            Note("Signing a device out stops it syncing until its owner unlocks it again. It keeps its own encrypted copy.")
+        }
+    }
+}
+
+private class Picked(val name: String, val bytes: ByteArray)
+
+private fun read(context: Context, uri: Uri): Picked {
+    val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+        ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "Chosen"
+    val most = 64 shl 20
+    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readNBytes(most + 1) } ?: throw IOException()
+    if (bytes.size > most) throw Problem("That file is too big to be an export.")
+    return Picked(name, bytes)
+}
+
+@Composable
+private fun ImportScreen(model: Model, back: () -> Unit) {
+    val context = LocalContext.current
+    val doing = doing()
+    var file by remember { mutableStateOf<Picked?>(null) }
+    var password by remember { mutableStateOf("") }
+    var preview by remember { mutableStateOf<Preview?>(null) }
+    var joined by remember { mutableStateOf(emptySet<Int>()) }
+    var done by remember { mutableStateOf<Int?>(null) }
+    val pick = rememberLauncherForActivityResult(OpenDocument()) { uri ->
+        if (uri != null) doing.run {
+            file = try { read(context, uri) } catch (_: IOException) { throw Problem("That file can't be read.") }
+        }
+    }
+    Screen("Import", back) {
+        Wrong(doing.problem)
+        val found = preview
+        when {
+            done != null -> {
+                Text("Imported $done.")
+                Note("Now delete the export file, and empty the bin in Files.")
+            }
+            found == null -> {
+                Note("Import Bitwarden first, then 2FAS, so its codes can be matched to your logins.")
+                Note("Bitwarden: Settings, Vault options, Export vault, “.json (Encrypted)”, “Password protected”.")
+                Note("2FAS: Settings, 2FAS Backup, Export to file, with a password.")
+                TextButton({ model.picking = true; pick.launch(arrayOf("*/*")) }) { Text(file?.name ?: "Choose the export file") }
+                Field("The export's password", password, { password = it }, secret = true)
+                Do("Read the file", doing, file != null) {
+                    val read = model.keeper.preview(file!!.bytes, password)
+                    joined = read.codes.indices.filter { read.codes[it].home != null }.toSet()
+                    preview = read
+                }
+            }
+            else -> {
+                if (found.items > 0) Two("Items", "${found.items}")
+                if (found.passkeys > 0) Two("Passkeys", "${found.passkeys}")
+                if (found.codes.isNotEmpty()) Two("One-time codes", "${found.codes.size}")
+                found.codes.forEachIndexed { i, code ->
+                    if (code.home != null) Tick(code.name, i in joined, detail = "Put in ${code.home}") {
+                        joined = if (it) joined + i else joined - i
+                    }
+                }
+                if (found.codes.any { it.home != null }) Note("The rest become items of their own.")
+                if (found.notices.isNotEmpty()) Heading("Worth a look")
+                found.notices.forEach { Note(it) }
+                Do("Import", doing) {
+                    done = model.keeper.import(joined.sorted())
+                    file = null
+                    model.changed()
+                }
+            }
+        }
+    }
+}

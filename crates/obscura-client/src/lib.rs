@@ -4,7 +4,9 @@
 //! The platform saves `Client::profile` after every change and makes the
 //! requests; this decides what they say and whether to believe the answers.
 
+pub mod android;
 pub mod facade;
+pub mod hints;
 pub mod passkeys;
 
 use obscura_core::{

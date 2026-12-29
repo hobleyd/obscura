@@ -205,6 +205,41 @@ that iOS starts for each request; both open the same encrypted file.
 - **The app locks** 20 seconds after it's left, hides its contents in the app
   switcher, and puts copied secrets on this phone's clipboard only, for a minute.
 
+## Android app
+
+Compose around the same Rust core. The app, its autofill service and its
+credential provider share one process and one copy of the vault.
+
+- **On disk**, in a folder Android never backs up: the sealed vault; the secret
+  key and the suggestions below, each under a hardware key usable only while the
+  phone is unlocked; and the unlocked keys, under one that needs a fingerprint or
+  face (Android's strong class) for each use. Enrolling another destroys it.
+- **The master password** is needed again after a restart, 14 days after it was
+  last typed, or if the clock is changed. As on the iPhone, the app enforces that.
+- **Every request** from another app needs a finger, a face or the master
+  password, even with the app unlocked, so "user verified" is true.
+- **Suggestions** are made while the vault is locked, from a list of usernames,
+  sites, apps and passkey ids, never passwords or codes. Android and the keyboard
+  see the ones for the form or site being filled.
+- **Which page** is taken from a browser's word only if it's on Google's list of
+  browsers, trimmed to those people use (`browsers.json`), and signed by the
+  right developer. In any other app, whatever page it claims to show, logins are
+  for the app: its package and its signer. Fields in a frame from another site
+  are left alone. Autofill doesn't report ports, so a login saved for one isn't
+  suggested, and choosing it offers to add the address without the port.
+- **Passkeys in apps**: Android doesn't check that an app may use a site's
+  passkeys. Obscura does, by reading the site's `/.well-known/assetlinks.json`,
+  and refuses if it doesn't name the app and its signer. The site and network
+  learn that someone here is signing in, as they're about to anyway.
+- **The app locks** 5 seconds after it's left, or 2 minutes while choosing a file
+  to import. Android may freeze it before then, leaving the keys in memory until
+  it's opened, which locks it, or stopped. It hides itself from screenshots and
+  recent apps, and other apps can't draw over it.
+- **The clipboard** is cleared a minute after copying only if Android lets the app
+  run that long. Copies are marked sensitive, which hides them from previews.
+- Certificate authorities the person has installed are accepted, for home
+  servers that have their own. The vault is sealed before it's sent.
+
 ## Web app
 
 The weakest client: whoever controls the server controls the code the browser
