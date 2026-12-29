@@ -137,6 +137,16 @@ final class ObscuraUITests: XCTestCase {
         tap(app.navigationBars.buttons.firstMatch)
         XCTAssert(app.staticTexts["Test site"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["status"].exists, "not synced")
+
+        // One for an address without a port, which iOS suggests by its name.
+        tap(app.buttons["Add"])
+        type("Plain site", into: app.textFields["Name"])
+        type("plain", into: app.textFields["Username"])
+        type("hunter2-test", into: app.textFields["Password"])
+        type("https://localhost", into: app.textFields["Add website"])
+        tap(app.buttons["Save"])
+        tap(app.navigationBars.buttons.firstMatch)
+        XCTAssert(app.staticTexts["Plain site"].waitForExistence(timeout: 5))
         picture("3 home")
     }
 
@@ -163,7 +173,7 @@ final class ObscuraUITests: XCTestCase {
         press(save)
         XCTAssert(safari.staticTexts["Made it"].waitForExistence(timeout: 20), "no passkey made")
         tap(safari.buttons["Use passkey"], until: { !safari.staticTexts["Made it"].exists })
-        _ = through(["Sign In", "Continue", "Use Face ID"], to: "Signed in")
+        _ = through(["Use Passkey", "Continue", "Use Face ID"], to: "Signed in")
         picture("7 signed in")
     }
 
@@ -171,23 +181,40 @@ final class ObscuraUITests: XCTestCase {
         open("/login")
         tap(safari.textFields["User"], until: { safari.keyboards.firstMatch.exists })
         picture("8 suggestion")
-        // The suggestion above the keyboard.
-        let suggestion = safari.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'me' AND label CONTAINS 'localhost'")).firstMatch
+        // Above the keyboard.
+        let suggestion = safari.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'plain'")).firstMatch
         if suggestion.waitForExistence(timeout: 10) {
+            picture("8 suggested")
             press(suggestion)
-        } else {
-            XCTFail("no suggestion above the keyboard")
-            // The long way round.
-            tap(safari.buttons["Passwords"])
-            if let row = through(["Obscura", "Use Face ID"], to: "Test site") {
-                picture("8 choose")
-                press(row)
+            // Obscura asks for a face, then fills.
+            for _ in 0..<10 where safari.textFields["User"].value as? String != "plain" {
+                if let face = anywhere(["Use Face ID"]) { press(face) }
+                Thread.sleep(forTimeInterval: 2)
             }
+            picture("8 filled")
+            XCTAssertEqual(safari.textFields["User"].value as? String, "plain", "the suggestion didn't fill")
+        } else {
+            let tree = XCTAttachment(string: safari.debugDescription)
+            tree.name = "tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+            XCTFail("no suggestion above the keyboard")
+        }
+
+        // By choosing from Obscura's list.
+        open("/login?again")
+        tap(safari.textFields["User"], until: { safari.keyboards.firstMatch.exists })
+        let key = safari.buttons.matching(NSPredicate(format: "label IN {'Passwords', 'AutoFill Passwords', 'AutoFill Password'}")).firstMatch
+        picture("8 key")
+        tap(key)
+        if let row = through(["Obscura", "Use Face ID"], to: "Test site") {
+            picture("8 choose")
+            press(row)
         }
         Thread.sleep(forTimeInterval: 6)
-        picture("8 filled")
+        picture("8 chosen")
         tap(safari.buttons["Go"], 20)
-        XCTAssert(safari.staticTexts["Welcome"].waitForExistence(timeout: 20))
+        XCTAssert(safari.staticTexts["Welcome"].waitForExistence(timeout: 20), "the site refused the password")
     }
 
     private func lockAndUnlock() {

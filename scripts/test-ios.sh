@@ -36,5 +36,6 @@ TEST_RUNNER_SERVER=$OBSCURA_ORIGIN TEST_RUNNER_SITE=http://localhost:$SITE \
   xcodebuild test -quiet -project apple/Obscura.xcodeproj -scheme Obscura -destination "id=$SIM" \
   -derivedDataPath target/xcode -resultBundlePath "$OUT/result.xcresult" CODE_SIGN_IDENTITY=- || STATUS=$?
 xcrun xcresulttool export attachments --path "$OUT/result.xcresult" --output-path "$OUT/pictures" > /dev/null || true
+xcrun xcresulttool get test-results tests --path "$OUT/result.xcresult" | grep -E '"name" : ".*(failed|XCT|error)' || true
 target/debug/obscura-server accounts || true
 exit $STATUS
