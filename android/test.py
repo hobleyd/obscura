@@ -381,7 +381,10 @@ def fill(env):
     tap("User", 30)
     time.sleep(2)
     picture("suggestions")
-    through([re.compile("Obscura|me")], re.compile("Test site"), 40)
+    # The keyboard shows what Obscura suggests, but doesn't tell tests about it.
+    tap("keyboard_header_view_holder")
+    through([], "Test site", 40)
+    picture("choose")
     tap("Test site")
     # Android doesn't say which port, so to Obscura this is somewhere new.
     through(["Fill just this once"], "Go", 30)

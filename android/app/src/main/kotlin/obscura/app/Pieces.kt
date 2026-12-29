@@ -32,7 +32,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +50,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -210,7 +210,11 @@ fun UnlockScreen(keeper: Keeper, cancel: (() -> Unit)? = null, opened: suspend (
         keeper.keepQuick(activity)
         opened()
     }
-    LaunchedEffect(Unit) { if (quick) finger() }
+    // Each time it's in front: it's often put up in the background, where Android won't ask.
+    LifecycleResumeEffect(Unit) {
+        if (quick) finger()
+        onPauseOrDispose { }
+    }
     Screen("Obscura", cancel, "Cancel") {
         Wrong(doing.problem)
         Field("Master password", password, { password = it }, secret = true, tag = "master", go = { doing.run(typed) })
