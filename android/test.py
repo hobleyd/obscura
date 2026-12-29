@@ -166,15 +166,20 @@ class Emulator:
         self.log = open(OUT / "emulator.log", "w")
         self.process = subprocess.Popen(
             [SDK / "emulator/emulator", "-avd", "obscura", "-port", SERIAL.split("-")[1], "-no-window", "-no-audio", "-no-boot-anim",
-             "-no-snapshot", "-no-metrics", "-gpu", "swiftshader_indirect"], env=env, stdout=self.log, stderr=self.log)
+             "-no-snapshot", "-no-metrics", "-gpu", "swiftshader_indirect",
+             # Without a real graphics card, Android 17's screen compositor crashes on this one.
+             "-feature", "-ReadColorBufferDma"], env=env, stdout=self.log, stderr=self.log)
 
     def ready(self):
         end = time.time() + 300
         while time.time() < end:
             if self.process.poll() is not None:
                 raise RuntimeError("the emulator stopped: see emulator.log")
-            if adb("shell", "getprop sys.boot_completed", check=False) == "1":
-                return
+            # The launcher too: Android can still restart itself after it says it's up.
+            if adb("shell", "getprop sys.boot_completed", check=False) == "1" and any("launcher" in (n.package or "") for n in screen()):
+                time.sleep(3)
+                if "not found" not in adb("shell", "service check lock_settings", check=False):
+                    return
             time.sleep(2)
         raise RuntimeError("the emulator didn't start")
 
@@ -367,6 +372,10 @@ def main():
                     failed.append(s.title)
                     if s is create:
                         break
+        except Exception:
+            picture("stopped")
+            (OUT / "stopped.txt").write_text("\n".join(map(repr, screen())))
+            raise
         finally:
             (OUT / "logcat.txt").write_text(adb("logcat", "-d", check=False))
             emulator.stop()

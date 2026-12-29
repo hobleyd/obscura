@@ -13,9 +13,23 @@ permissions:
   contents: read
 
 jobs:
-  app:
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" > /dev/null
+      - run: ./scripts/build-android.sh lintDebug assembleRelease
+
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     env:
       IMAGE: system-images;android-37.2;google_apis_playstore;x86_64
     steps:
@@ -29,8 +43,8 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
           sudo apt-get update -q && sudo apt-get install -yq python3-cryptography
-      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "platform-tools" "emulator" "$IMAGE" > /dev/null
-      - run: ./scripts/build-android.sh assembleDebug lintDebug assembleRelease
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "platform-tools" "emulator" "$IMAGE" > /dev/null
+      - run: ./scripts/build-android.sh assembleDebug
       - run: cargo build --locked -p obscura-server
       - run: /usr/bin/python3 android/test.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
