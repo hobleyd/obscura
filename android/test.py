@@ -110,6 +110,10 @@ def type_in(wanted, text):
     tap(wanted)
     # `input` breaks at spaces.
     shell("input text '%s'" % text.replace(" ", "%s"))
+    # Out of the way of what's below. Without a keyboard, this would leave the page.
+    if "mInputShown=true" in shell("dumpsys input_method | grep mInputShown", check=False):
+        shell("input keyevent BACK")
+        time.sleep(0.5)
 
 
 def scroll():
@@ -230,10 +234,8 @@ def create(env):
     tap("I have an invitation")
     type_in("Server", env["server"])
     type_in("Invitation", env["invite"])
-    shell("input keyevent ESCAPE")
     type_in("Master password", MASTER)
     type_in("Again", MASTER)
-    shell("input keyevent ESCAPE")
     tap_below("Create account")
     through([], "kit Secret key", 40)
     env["secret"] = wait("kit Secret key").text
@@ -251,10 +253,8 @@ def add(env):
         type_in("Name", name)
         type_in("Username", user)
         type_in("Password", "hunter2-test")
-        shell("input keyevent ESCAPE")
-        type_in("Add website", site)
-        shell("input keyevent ESCAPE")
-        if name == "Test site":
+            type_in("Add website", site)
+            if name == "Test site":
             scroll()
             type_in("Add code", "JBSWY3DPEHPK3PXP")
         tap("Save")
