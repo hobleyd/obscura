@@ -62,7 +62,8 @@ struct RowLabel: View {
 /// Face ID first, then the master password.
 struct UnlockView: View {
     var keeper: Keeper
-    /// Face ID straight away, without a tap.
+    /// Face ID without a tap, once this is true. The app locks while it's in the
+    /// background, where iOS can't ask.
     var eager = true
     var opened: () async -> Void
     @State private var password = ""
@@ -90,10 +91,11 @@ struct UnlockView: View {
                 TaskButton("Use Face ID", problem: $problem) { try await quickly() }
             }
         }
-        .task {
+        .onChange(of: eager, initial: true) {
             guard eager, !asked else { return }
             asked = true
-            do { try await quickly() } catch { problem = Problem.words(for: error) }
+            // Not `.task(id:)`: Face ID's own prompt changes `eager`, which would cancel it.
+            Task { do { try await quickly() } catch { problem = Problem.words(for: error) } }
         }
     }
 

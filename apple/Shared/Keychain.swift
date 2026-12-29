@@ -51,8 +51,17 @@ struct Keychain: Secrets {
         let asking = LAContext()
         asking.localizedFallbackTitle = ""
         asking.localizedCancelTitle = "Use master password"
-        guard (try? await asking.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "Unlock your passwords")) == true
-        else { return nil }
+        do {
+            guard try await asking.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "Unlock your passwords")
+            else { return nil }
+        } catch let error as LAError {
+            switch error.code {
+            case .userCancel, .userFallback, .appCancel, .systemCancel: return nil
+            case .biometryLockout: throw Problem("Face ID is locked. Use your master password.")
+            case .biometryNotAvailable, .biometryNotEnrolled: throw Problem("Face ID is off for Obscura. Use your master password.")
+            default: throw Problem("Face ID didn't work (\(error.code.rawValue)). Try again, or use your master password.")
+            }
+        }
         guard let data = take("quick-unlock", asking).1 else { return nil }
         return try? JSONDecoder().decode(QuickUnlock.self, from: data)
     }

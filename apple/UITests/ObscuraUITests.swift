@@ -153,8 +153,14 @@ final class ObscuraUITests: XCTestCase {
     private func turnOnAutoFill() {
         tap(app.buttons["Settings"])
         tap(app.buttons["Turn on AutoFill"])
-        let ask = springboard.alerts.buttons.element(boundBy: 1)
-        tapIfShown(ask, 10)
+        // iOS asks, sometimes only after a while.
+        let on = NSPredicate(format: "label IN {'Turn On', 'Turn on'}")
+        for _ in 0..<60 where !app.staticTexts["AutoFill is on"].exists {
+            for place in [springboard, app] where place.buttons.matching(on).firstMatch.exists {
+                press(place.buttons.matching(on).firstMatch)
+            }
+            Thread.sleep(forTimeInterval: 1)
+        }
         picture("4 settings")
         XCTAssert(app.staticTexts["AutoFill is on"].waitForExistence(timeout: 10), "AutoFill isn't on")
     }
@@ -178,7 +184,7 @@ final class ObscuraUITests: XCTestCase {
     }
 
     private func passwordInSafari() throws {
-        let user = safari.textFields.firstMatch
+        let user = safari.textFields["User"]
         let sheet = safari.buttons["Fill Password"]
         let keyboard = safari.keyboards.firstMatch
 
@@ -209,11 +215,22 @@ final class ObscuraUITests: XCTestCase {
     }
 
     private func lockAndUnlock() {
+        // Left for longer than the grace. What's under the lock screen is still
+        // there to a test, so go by the lock screen.
+        let locked = app.secureTextFields["master"]
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 25)
         app.activate()
-        // Left for longer than the grace, by now.
-        XCTAssert(app.secureTextFields["master"].waitForExistence(timeout: 10) || app.buttons["Add"].exists)
-        tapIfShown(app.buttons["Use Face ID"], 5)
-        XCTAssert(app.buttons["Add"].waitForExistence(timeout: 20))
+        // It asks for a face by itself; the one that keeps turning up unlocks it.
+        let end = Date(timeIntervalSinceNow: 30)
+        while locked.exists, Date() < end { Thread.sleep(forTimeInterval: 0.5) }
+        if locked.exists {
+            picture("no face")
+            XCTFail("Face ID didn't unlock by itself")
+            tap(app.buttons["Use Face ID"])
+            Thread.sleep(forTimeInterval: 10)
+            XCTAssertFalse(locked.exists, "nor when asked")
+        }
         XCTAssert(app.staticTexts["localhost"].waitForExistence(timeout: 10), "the passkey made in Safari is here")
         picture("last home")
     }

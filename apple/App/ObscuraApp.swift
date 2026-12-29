@@ -34,7 +34,7 @@ struct RootView: View {
             // Everything is pushed rather than presented, so this covers it all.
             if model.stage == .ready, !model.unlocked {
                 NavigationStack {
-                    UnlockView(keeper: model.keeper) { await model.opened() }
+                    UnlockView(keeper: model.keeper, eager: phase == .active) { await model.opened() }
                         .navigationTitle("Obscura")
                 }
             }
