@@ -173,13 +173,28 @@ class Emulator:
         config = folder / "obscura.avd/config.ini"
         kept = [l for l in config.read_text().splitlines() if not l.startswith(("disk.dataPartition.size", "hw.ramSize", "hw.keyboard"))]
         config.write_text("\n".join(kept + ["disk.dataPartition.size=4G", "hw.ramSize=4096", "hw.keyboard=yes", ""]))
+        self.env = env
         self.log = open(OUT / "emulator.log", "w")
+        # Makes the key that the emulator lets in, which it only looks for as it starts.
+        subprocess.run([SDK / "platform-tools/adb", "start-server"], check=True, capture_output=True)
+        self.start()
+
+    def start(self):
         self.process = subprocess.Popen(
             [SDK / "emulator/emulator", "-avd", "obscura", "-port", SERIAL.split("-")[1], "-no-window", "-no-audio", "-no-boot-anim",
-             "-no-snapshot", "-no-metrics", *GRAPHICS], env=env, stdout=self.log, stderr=self.log)
+             "-no-snapshot", "-no-metrics", *GRAPHICS], env=self.env, stdout=self.log, stderr=self.log)
 
     def ready(self):
-        end = time.time() + 300
+        try:
+            self.wait()
+        except RuntimeError as e:
+            print("starting the emulator again:", e, flush=True)
+            self.stop()
+            self.start()
+            self.wait()
+
+    def wait(self):
+        end = time.time() + 180
         while time.time() < end:
             if self.process.poll() is not None:
                 raise RuntimeError("the emulator stopped: see emulator.log")
@@ -192,11 +207,12 @@ class Emulator:
         raise RuntimeError("the emulator didn't start")
 
     def stop(self):
-        adb("emu", "kill", check=False)
         try:
+            adb("emu", "kill", check=False)
             self.process.wait(30)
         except subprocess.TimeoutExpired:
             self.process.kill()
+            self.process.wait()
 
 
 def locked():
@@ -416,7 +432,10 @@ def main():
             (OUT / "stopped.txt").write_text("\n".join(map(repr, screen())))
             raise
         finally:
-            (OUT / "logcat.txt").write_text(adb("logcat", "-d", check=False))
+            try:
+                (OUT / "logcat.txt").write_text(adb("logcat", "-d", check=False))
+            except subprocess.TimeoutExpired:
+                pass
             emulator.stop()
             for p in running:
                 p.terminate()
