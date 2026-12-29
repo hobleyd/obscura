@@ -10,7 +10,8 @@ final class ObscuraUITests: XCTestCase {
     private let master = "correct horse battery staple"
     private func setting(_ name: String) -> String { ProcessInfo.processInfo.environment[name]! }
 
-    override func setUp() async throws { continueAfterFailure = false }
+    // Runs are slow, so each says as much as it can.
+    override func setUp() async throws { continueAfterFailure = true }
 
     override func tearDown() async throws { picture("end") }
 
@@ -29,7 +30,13 @@ final class ObscuraUITests: XCTestCase {
             add(tree)
             return XCTFail("no \(element)", line: line)
         }
-        element.tap()
+        press(element)
+    }
+
+    /// Sheets drawn by other processes say they can't be tapped, but can.
+    private func press(_ element: XCUIElement) {
+        if element.isHittable { return element.tap() }
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
     private func type(_ text: String, into element: XCUIElement, line: UInt = #line) {
@@ -39,7 +46,7 @@ final class ObscuraUITests: XCTestCase {
 
     /// Whichever turns up, of things iOS may or may not ask.
     private func tapIfShown(_ element: XCUIElement, _ seconds: Double = 5) {
-        if element.waitForExistence(timeout: seconds) { element.tap() }
+        if element.waitForExistence(timeout: seconds) { press(element) }
     }
 
     /// Goes through iOS's own sheets, whose words change between versions,
@@ -51,9 +58,9 @@ final class ObscuraUITests: XCTestCase {
             if wanted.exists { return }
             for kind in [XCUIElement.ElementType.button, .staticText] {
                 let found = safari.descendants(matching: kind).matching(any).firstMatch
-                if found.exists, found.isHittable {
+                if found.exists {
                     picture("sheet")
-                    found.tap()
+                    press(found)
                     break
                 }
             }
