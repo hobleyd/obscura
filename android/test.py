@@ -314,6 +314,7 @@ def lock(env):
     shell(f"am start -W -n {APP}/obscura.app.MainActivity")
     wait("master")
     picture("locked")
+    assert "Couldn't keep" not in adb("logcat", "-d", "-s", "Obscura"), "the finger wasn't kept"
     through([], "Test site")
 
 

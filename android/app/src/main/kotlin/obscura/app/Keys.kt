@@ -13,6 +13,7 @@ import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import android.util.AtomicFile
+import android.util.Log
 import java.io.File
 import java.io.FileNotFoundException
 import java.security.GeneralSecurityException
@@ -62,10 +63,12 @@ class Keys(private val context: Context, private val folder: File) {
         return try { make(true) } catch (_: StrongBoxUnavailableException) { make(false) }
     }
 
-    private fun sealer(k: Kept, key: SecretKey) =
-        Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key); updateAAD(k.name.toByteArray()) }
+    // Only `write` and `open` say what it's for (the AAD): with a key that needs a
+    // finger, nothing can go in before the finger.
+    private fun sealer(key: SecretKey) = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key) }
 
     private fun write(k: Kept, cipher: Cipher, value: String) {
+        cipher.updateAAD(k.name.toByteArray())
         val sealed = cipher.iv + cipher.doFinal(value.toByteArray())
         val file = file(k)
         val out = file.startWrite()
@@ -78,20 +81,21 @@ class Keys(private val context: Context, private val folder: File) {
         }
     }
 
-    private fun opener(k: Kept, key: SecretKey, sealed: ByteArray) = Cipher.getInstance("AES/GCM/NoPadding").apply {
-        init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, sealed, 0, 12))
-        updateAAD(k.name.toByteArray())
-    }
+    private fun opener(key: SecretKey, sealed: ByteArray) =
+        Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, sealed, 0, 12)) }
 
-    private fun Cipher.open(sealed: ByteArray) = String(doFinal(sealed, 12, sealed.size - 12))
+    private fun Cipher.open(k: Kept, sealed: ByteArray): String {
+        updateAAD(k.name.toByteArray())
+        return String(doFinal(sealed, 12, sealed.size - 12))
+    }
 
     private fun sealed(k: Kept) = try { file(k).readFully() } catch (_: FileNotFoundException) { null }
 
-    private fun keep(k: Kept, value: String) = write(k, sealer(k, key(k) ?: newKey(k)), value)
+    private fun keep(k: Kept, value: String) = write(k, sealer(key(k) ?: newKey(k)), value)
 
     private fun take(k: Kept): String? {
         val sealed = sealed(k) ?: return null
-        return key(k)?.let { opener(k, it, sealed).open(sealed) }
+        return key(k)?.let { opener(it, sealed).open(k, sealed) }
     }
 
     var secretKey: String?
@@ -116,10 +120,11 @@ class Keys(private val context: Context, private val folder: File) {
         forgetQuick()
         if (!canUseFinger) return
         try {
-            val sealer = sealer(Kept.QUICK, newKey(Kept.QUICK))
+            val sealer = sealer(newKey(Kept.QUICK))
             val cipher = ask(activity, sealer, "Unlock with your fingerprint or face next time?", "Not now") ?: return
             write(Kept.QUICK, cipher, Quick(session, Moment.now(context)).json())
-        } catch (_: GeneralSecurityException) {
+        } catch (e: GeneralSecurityException) {
+            Log.w("Obscura", "Couldn't keep quick unlock: ${e.javaClass.simpleName}")
             forgetQuick()
         } catch (_: Problem) {
             // Too many wrong fingers, say. The password worked, so carry on.
@@ -132,15 +137,16 @@ class Keys(private val context: Context, private val folder: File) {
         val sealed = sealed(Kept.QUICK) ?: return null
         try {
             val key = key(Kept.QUICK) ?: return null.also { forgetQuick() }
-            val cipher = ask(activity, opener(Kept.QUICK, key, sealed), "Unlock Obscura", "Use master password") ?: return null
-            val quick = Quick(cipher.open(sealed))
+            val cipher = ask(activity, opener(key, sealed), "Unlock Obscura", "Use master password") ?: return null
+            val quick = Quick(cipher.open(Kept.QUICK, sealed))
             if (quick.good(Moment.now(context))) return quick.session
             forgetQuick()
             return null
         } catch (_: KeyPermanentlyInvalidatedException) {
             forgetQuick()
             throw Problem("Your fingerprints or face changed, so the master password is needed.")
-        } catch (_: GeneralSecurityException) {
+        } catch (e: GeneralSecurityException) {
+            Log.w("Obscura", "Couldn't use quick unlock: ${e.javaClass.simpleName}")
             forgetQuick()
             return null
         }
