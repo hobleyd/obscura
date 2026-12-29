@@ -109,13 +109,23 @@ def tap(wanted, seconds=20):
 
 
 def type_in(wanted, text):
-    tap_below(wanted)
-    # `input` breaks at spaces.
-    shell("input text '%s'" % text.replace(" ", "%s"))
-    # Out of the way of what's below. Without a keyboard, this would leave the page.
-    if "mInputShown=true" in shell("dumpsys input_method | grep mInputShown", check=False):
-        shell("input keyevent BACK")
+    for _ in range(4):
+        tap_below(wanted)
+        # `input` breaks at spaces.
+        shell("input text '%s'" % text.replace(" ", "%s"))
         time.sleep(0.5)
+        # Out of the way of what's below. Without a keyboard, this would leave the page.
+        if "mInputShown=true" in shell("dumpsys input_method | grep mInputShown", check=False):
+            shell("input keyevent BACK")
+            time.sleep(0.5)
+        # A slow emulator loses a key now and then.
+        there = wait(wanted).text
+        if there == text or there == "•" * len(text):
+            return
+        print("typing again:", wanted, len(there), "of", len(text), flush=True)
+        tap_below(wanted)
+        shell("input keycombination CTRL_LEFT A; input keyevent DEL")
+    raise AssertionError(f"couldn't type into {wanted!r}")
 
 
 def scroll():
