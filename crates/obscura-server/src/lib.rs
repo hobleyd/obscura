@@ -3,11 +3,12 @@
 
 pub mod limit;
 pub mod store;
+pub mod web;
 
 use axum::{
     Json, Router,
     extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, Request, State},
-    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header, request::Parts},
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri, header, request::Parts},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
@@ -27,6 +28,7 @@ use std::{
 };
 use store::{Answer, Outcome, Refusal, SessionRow, Store};
 use tower_http::{set_header::SetResponseHeaderLayer, timeout::TimeoutLayer};
+use web::Web;
 
 /// Room to import a whole vault in one commit.
 const MAX_BODY: usize = 32 * 1024 * 1024;
@@ -39,6 +41,7 @@ pub struct App {
     behind_proxy: bool,
     limiter: Limiter,
     challenges: Challenges,
+    web: Web,
 }
 
 type Shared = State<Arc<App>>;
@@ -87,7 +90,19 @@ type Reply<T> = Result<T, ApiError>;
 
 impl App {
     pub fn new(store: Arc<Mutex<Store>>, origin: String, behind_proxy: bool) -> Self {
-        Self { store, origin, behind_proxy, limiter: Limiter::default(), challenges: Challenges::default() }
+        Self {
+            store,
+            origin,
+            behind_proxy,
+            limiter: Limiter::default(),
+            challenges: Challenges::default(),
+            web: Web::default(),
+        }
+    }
+
+    /// Offers the web app as well.
+    pub fn with_web(self, web: Web) -> Self {
+        Self { web, ..self }
     }
 
     /// Runs on a blocking thread: SQLite would hold up everyone else.
@@ -174,13 +189,21 @@ pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .nest("/api/v1", open.merge(signed_in))
         .route("/healthz", get(health))
+        .fallback_service(get(web_file).with_state(app.clone()))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, Duration::from_secs(60)))
         .layer(header(header::CACHE_CONTROL, "no-store"))
         .layer(header(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
-        .layer(header(header::CONTENT_SECURITY_POLICY, "default-src 'none'; frame-ancestors 'none'"))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'"),
+        ))
         .layer(header(header::REFERRER_POLICY, "no-referrer"))
         .with_state(app)
+}
+
+async fn web_file(State(app): Shared, uri: Uri) -> Response {
+    app.web.get(&uri)
 }
 
 async fn health(State(app): Shared) -> Reply<&'static str> {

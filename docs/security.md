@@ -202,11 +202,25 @@ that iOS starts for each request; both open the same encrypted file.
 - **The app locks** 20 seconds after it's left, hides its contents in the app
   switcher, and puts copied secrets on this phone's clipboard only, for a minute.
 
-## Web client (*planned*)
+## Web app
 
 The weakest client: whoever controls the server controls the code the browser
 runs, and so could capture the master password. The extensions and apps do not
-have this problem. The web client will be possible to turn off.
+have this problem. Use it when they can't be used, and turn it off by setting
+`OBSCURA_WEB_DIR` to nothing if you'd rather not have it. `web/test.py` checks
+what follows.
+
+- It is the extension's own screens and vault code, without filling or passkeys.
+- It talks only to the server it came from. The content security policy allows
+  the server's own files only, no framing and no HTML made from strings. That
+  limits mistakes in the app; it does nothing against a dishonest server.
+- The unlocked keys are held only by the open page: reloading, closing or
+  leaving it unused for 15 minutes (configurable) locks it.
+- By default nothing is kept, and each visit needs the emergency kit's details.
+  If the person says the computer is theirs, the sealed vault and the secret key
+  stay in the browser's storage, with the same limits as for the extensions, and
+  a service worker keeps the app's files so it opens without the server.
+- One tab at a time, as two would undo each other's changes.
 
 ## Dependencies and review
 

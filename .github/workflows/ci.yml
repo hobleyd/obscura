@@ -69,10 +69,11 @@ jobs:
           rustup target add wasm32-unknown-unknown
           sudo apt-get update -q && sudo apt-get install -yq python3-cryptography
       - run: ./scripts/build-extension.sh
+      - run: ./scripts/build-web.sh
       - run: cargo build --locked -p obscura-server
       # The runner has all three.
-      - run: /usr/bin/python3 extension/tests/flow.py firefox
-      - run: /usr/bin/python3 extension/tests/flow.py chrome
-      - run: /usr/bin/python3 extension/tests/flow.py edge
+      - run: /usr/bin/python3 extension/tests/flow.py firefox && /usr/bin/python3 web/test.py firefox
+      - run: /usr/bin/python3 extension/tests/flow.py chrome && /usr/bin/python3 web/test.py chrome
+      - run: /usr/bin/python3 extension/tests/flow.py edge && /usr/bin/python3 web/test.py edge
         env:
           NO_SANDBOX: 1 # the runner's Edge has a sandbox helper with the wrong permissions

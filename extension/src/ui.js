@@ -1,7 +1,7 @@
 // Shared by popup.js and prompt.js. Text only ever becomes text: nothing here
 // or there parses HTML.
 
-export const ext = globalThis.browser ?? globalThis.chrome;
+import { ask } from "./host.js";
 
 const MESSAGES = {
   unreachable: "The server can't be reached. Check that you're on your home network or VPN.",
@@ -14,7 +14,7 @@ const MESSAGES = {
 };
 
 export async function send(command, args = {}) {
-  const { value, error } = (await ext.runtime.sendMessage({ command, ...args })) ?? { error: "Obscura isn't responding" };
+  const { value, error } = (await ask({ command, ...args })) ?? { error: "Obscura isn't responding" };
   if (error === undefined) return value;
   const failure = new Error(MESSAGES[error] ?? error[0].toUpperCase() + error.slice(1));
   failure.code = error;

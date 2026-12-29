@@ -32,6 +32,7 @@ wait_up() {
 
 wait_up
 [ "$(docker inspect -f '{{.Config.User}}' "$NAME")" = 65532 ] || { echo "runs as the wrong user" >&2; exit 1; }
+docker logs "$NAME" 2>&1 | grep -q 'offering the web app'
 [ "$(run invite Test | wc -c)" -eq 44 ]
 run backup /data/before.db
 run verify /data/before.db

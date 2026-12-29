@@ -19,6 +19,8 @@ services:
       OBSCURA_KEY_FILE: /run/secrets/db_key
       OBSCURA_BACKUP_DIR: /data/backups
       OBSCURA_BEHIND_PROXY: "true"
+      # Uncomment to turn off the web app, the weakest client (docs/security.md).
+      # OBSCURA_WEB_DIR: ""
     secrets: [db_key]
     volumes:
       - data:/data

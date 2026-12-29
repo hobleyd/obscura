@@ -3,17 +3,9 @@
 # zips it for its store. No npm: the only tools are cargo and wasm-bindgen.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-WANT=$(sed -n 's/^wasm-bindgen = "=\(.*\)"/\1/p' crates/obscura-wasm/Cargo.toml)
-if [ "$(wasm-bindgen --version 2>/dev/null)" != "wasm-bindgen $WANT" ]; then
-  echo "run: cargo install --locked wasm-bindgen-cli --version $WANT" >&2
-  exit 1
-fi
 OUT=target/extension
-cargo build --quiet --locked --profile wasm -p obscura-wasm --target wasm32-unknown-unknown
 rm -rf "$OUT"
-mkdir -p "$OUT/wasm"
-wasm-bindgen --target web --no-typescript --out-name obscura --out-dir "$OUT/wasm" \
-  target/wasm32-unknown-unknown/wasm/obscura_wasm.wasm
+./scripts/build-wasm.sh "$OUT/wasm"
 
 VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
 for browser in firefox chrome edge; do

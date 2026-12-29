@@ -1,25 +1,19 @@
-// The toolbar popup, and the same thing in a tab for what needs more room or
-// outlives a popup (setting up, importing).
+// The toolbar popup, the same thing in a tab for what needs more room or
+// outlives a popup (setting up, importing), and the web app.
 
-import { action, ext, field, form, h, password, send, toast } from "./ui.js";
+import { inTab, onChange, open, page, view, web } from "./host.js";
+import { action, field, form, h, password, send, toast } from "./ui.js";
 
-const params = new URLSearchParams(location.search);
-const inTab = params.has("tab") || params.has("view");
 document.body.className = inTab ? "tab" : "popup";
 const main = document.querySelector("main");
 
-/// The page to fill: the one behind the popup, or none in a tab of our own.
-const page = params.has("tab")
-  ? Number(params.get("tab"))
-  : inTab
-    ? undefined
-    : (await ext.tabs.query({ active: true, currentWindow: true }))[0]?.id;
-
 let timer;
 let state;
+let refresh = null; // redraws the list, while it's what is showing
 
 async function show(title, back, tools, ...content) {
   clearInterval(timer);
+  refresh = null;
   state = await send("state");
   main.replaceChildren(
     h(
@@ -28,7 +22,7 @@ async function show(title, back, tools, ...content) {
       h("h1", title),
       tools,
     ),
-    state.unlocked ? banner() : "",
+    h("div.status", state.unlocked && banner()),
     h("section", content),
   );
   main.querySelector("[autofocus]")?.focus();
@@ -47,8 +41,6 @@ function banner() {
   return h("p.banner", { role: "status" }, text, " ", action("button.plain", "Try now", async () => (await send("sync"), home())));
 }
 
-const openTab = (query) => ext.tabs.create({ url: ext.runtime.getURL(`popup.html?${query}`) }).then(() => !inTab && window.close());
-
 async function copy(text, what) {
   await navigator.clipboard.writeText(text);
   toast(`${what} copied`);
@@ -56,22 +48,28 @@ async function copy(text, what) {
 
 async function start() {
   state = await send("state");
-  if (!state.ready) return inTab ? welcome() : openTab("view=start");
+  if (!state.ready) return inTab ? welcome() : open("start");
   if (!state.unlocked) return unlock();
-  if (params.get("view") === "import") return importer();
+  if (view === "import") return importer();
   return home();
 }
 
 // ---- setting up ----
 
 function deviceName() {
-  const browser = /Edg\//.test(navigator.userAgent) ? "Edge" : /Firefox\//.test(navigator.userAgent) ? "Firefox" : "Chrome";
-  const system = /Mac/.test(navigator.userAgent) ? "Mac" : /Windows/.test(navigator.userAgent) ? "Windows" : "Linux";
-  return `${browser} on ${system}`;
+  const browser = /Edg\//.test(navigator.userAgent) ? "Edge" : /Firefox\//.test(navigator.userAgent) ? "Firefox" : /Chrome\//.test(navigator.userAgent) ? "Chrome" : "Safari";
+  const system = /iPhone/.test(navigator.userAgent) ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android" : /Mac/.test(navigator.userAgent) ? "Mac" : /Windows/.test(navigator.userAgent) ? "Windows" : "Linux";
+  return `${browser} on ${system}${web ? " (web app)" : ""}`;
 }
 
-const server = () => field("Server address", { name: "server", required: true, placeholder: "https://vault.example" });
+// The web app talks only to the server it came from.
+const server = () => web ? h("input", { type: "hidden", name: "server", value: location.origin }) : field("Server address", { name: "server", required: true, placeholder: "https://vault.example" });
 const device = () => field("Name for this browser", { name: "device", required: true, value: deviceName() });
+const remember = () =>
+  web && [
+    h("label.check", h("input", { type: "checkbox", name: "remember" }), "This is my own computer: keep an encrypted copy here"),
+    h("p.quiet.small", "With a copy, you only need your master password next time, and can look things up when the server is off. Without one, nothing is left behind when you close this page."),
+  ];
 
 function welcome() {
   show(
@@ -79,10 +77,12 @@ function welcome() {
     null,
     null,
     h("p", "Your passwords are encrypted in this browser before they're sent to your server, which can't read them."),
+    web &&
+      h("p.quiet", "This page itself comes from the server, so it's only as trustworthy as the server is. The browser extension and phone apps don't have that weakness: use them day to day, and this when you can't."),
     h(
       "div.stack",
       h("button", { type: "button", onclick: create }, h("strong", "I have an invitation"), h("div.quiet", "Make a new account")),
-      h("button", { type: "button", onclick: join }, h("strong", "I already use Obscura"), h("div.quiet", "Add this browser, using your emergency kit")),
+      h("button", { type: "button", onclick: join }, h("strong", "I already use Obscura"), h("div.quiet", web ? "Sign in here, using your emergency kit" : "Add this browser, using your emergency kit")),
     ),
   );
 }
@@ -100,6 +100,7 @@ function create() {
         field("Master password again", { type: "password", name: "again", required: true }),
         h("p.quiet.small", "Use at least 12 characters: four or more random words are strong and easy to type. No one can reset it for you."),
         device(),
+        remember(),
       ],
       "Create account",
       async ({ again, ...values }) => {
@@ -112,7 +113,7 @@ function create() {
 
 function join() {
   show(
-    "Add this browser",
+    web ? "Sign in" : "Add this browser",
     welcome,
     null,
     form(
@@ -122,8 +123,9 @@ function join() {
         field("Secret key", { name: "secret", required: true, placeholder: "OB1-…" }),
         password(),
         device(),
+        remember(),
       ],
-      "Add this browser",
+      web ? "Sign in" : "Add this browser",
       async (values) => {
         await send("join", values);
         home();
@@ -215,6 +217,11 @@ async function home() {
   );
   search.style.marginBottom = "14px";
   await draw();
+  refresh = async () => {
+    state = await send("state");
+    main.querySelector(".status").replaceChildren(banner() || "");
+    await draw();
+  };
 }
 
 async function fill(id, options = {}) {
@@ -379,7 +386,7 @@ function remove(id, title) {
 
 // ---- settings ----
 
-const LOCKS = [[1, "1 minute"], [5, "5 minutes"], [15, "15 minutes"], [60, "1 hour"], [240, "4 hours"], [0, "When the browser closes"]];
+const LOCKS = [[1, "1 minute"], [5, "5 minutes"], [15, "15 minutes"], [60, "1 hour"], [240, "4 hours"], [0, web ? "When this page closes" : "When the browser closes"]];
 
 async function settings() {
   await show(
@@ -395,10 +402,10 @@ async function settings() {
         LOCKS.map(([value, name]) => h("option", { value, selected: value === state.settings.lockAfter }, name)),
       ),
     ),
-    h("p.quiet.small", "It also locks when your screen does, and asks for your password at least every 14 days."),
+    h("p.quiet.small", web ? "It also locks when you close or reload this page." : "It also locks when your screen does, and asks for your password at least every 14 days."),
     h(
       "div.stack",
-      h("button", { type: "button", onclick: () => openTab("view=import") }, "Import from Bitwarden or 2FAS"),
+      h("button", { type: "button", onclick: () => (web ? importer() : open("import")) }, "Import from Bitwarden or 2FAS"),
       h("button", { type: "button", onclick: devices }, "Devices signed in"),
       h("button", { type: "button", onclick: () => confirm("Emergency kit", "Show it", "kit", kit) }, "Show the emergency kit"),
       h("button.danger", { type: "button", onclick: () => confirm("Remove from this browser", "Remove", "forget", () => location.reload(), "Your account and other devices aren't affected. You'll need your emergency kit to add this browser again. Changes that haven't been sent will be lost.") }, "Remove from this browser"),
@@ -489,6 +496,14 @@ function review({ items, passkeys, codes, notices }) {
     ),
   );
 }
+
+onChange((locked, over) => {
+  if (over) {
+    clearInterval(timer);
+    main.replaceChildren(h("section", h("p", over)));
+  } else if (locked) unlock();
+  else refresh?.();
+});
 
 // Whatever nothing else dealt with. Locked while open is the usual one.
 addEventListener("unhandledrejection", ({ reason }) => {

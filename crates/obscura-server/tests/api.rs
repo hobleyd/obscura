@@ -19,6 +19,7 @@ use obscura_server::{
     App, router,
     store::{DbKey, SESSION_SECONDS, Store, verify},
     unix_now,
+    web::Web,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
@@ -430,4 +431,38 @@ fn removing_an_account_removes_everything() {
     assert!(!store.remove_account(me.account.id).unwrap());
     let left = store.accounts().unwrap();
     assert_eq!((left.len(), left[0].0, left[0].3), (1, them.account.id, 1));
+}
+
+#[tokio::test]
+async fn the_web_app_is_optional_and_locked_down() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("wasm")).unwrap();
+    std::fs::write(dir.path().join("index.html"), "page").unwrap();
+    std::fs::write(dir.path().join("wasm/a.wasm"), "code").unwrap();
+    std::fs::write(dir.path().join("notes.txt"), "not for serving").unwrap();
+    let server = Server::start();
+    let app = App::new(server.store.clone(), ORIGIN.into(), true).with_web(Web::load(dir.path()).unwrap());
+    let with = router(Arc::new(app));
+    let ask = |router: &Router, method: &str, path: &str| {
+        let request = Request::builder().method(method).uri(path).body(Body::empty()).unwrap();
+        router.clone().oneshot(request)
+    };
+    let page = ask(&with, "GET", "/").await.unwrap();
+    assert_eq!(page.status(), StatusCode::OK);
+    let policy = page.headers()["content-security-policy"].to_str().unwrap();
+    assert!(policy.contains("script-src 'self'") && policy.contains("frame-ancestors 'none'"));
+    assert_eq!(page.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(
+        ask(&with, "GET", "/wasm/a.wasm").await.unwrap().headers()["content-type"],
+        "application/wasm"
+    );
+    for path in ["/notes.txt", "/../o.db", "/%2e%2e/o.db", "/index", "/api/v1/nothing"] {
+        assert_eq!(ask(&with, "GET", path).await.unwrap().status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    assert_eq!(ask(&with, "POST", "/").await.unwrap().status(), StatusCode::METHOD_NOT_ALLOWED);
+    let api = ask(&with, "GET", "/api/v1/devices").await.unwrap();
+    assert_eq!(api.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(api.headers()["content-security-policy"], "default-src 'none'; frame-ancestors 'none'");
+    assert_eq!(ask(&server.router, "GET", "/").await.unwrap().status(), StatusCode::NOT_FOUND);
+    assert!(Web::load(&dir.path().join("wasm")).is_err());
 }

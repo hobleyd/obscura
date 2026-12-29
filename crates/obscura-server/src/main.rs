@@ -4,6 +4,7 @@ use obscura_server::{
     App, random_token, router,
     store::{DbKey, Store, verify},
     unix_now,
+    web::Web,
 };
 use std::{
     env,
@@ -31,7 +32,8 @@ Settings (environment):
   OBSCURA_DB            the database (/data/obscura.db)
   OBSCURA_BACKUP_DIR    write a backup here daily, keeping 14 (off if unset)
   OBSCURA_LISTEN        0.0.0.0:8080
-  OBSCURA_BEHIND_PROXY  `true` if a proxy sets X-Real-IP and is the only way in";
+  OBSCURA_BEHIND_PROXY  `true` if a proxy sets X-Real-IP and is the only way in
+  OBSCURA_WEB_DIR       offer the web app from this folder (off if empty)";
 
 fn setting(name: &str, default: &str) -> String {
     env::var(name).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.into())
@@ -109,7 +111,13 @@ async fn serve() -> anyhow::Result<()> {
     }
 
     let behind_proxy = setting("OBSCURA_BEHIND_PROXY", "false") == "true";
-    let app = Arc::new(App::new(store, origin.clone(), behind_proxy));
+    let mut app = App::new(store, origin.clone(), behind_proxy);
+    let web = setting("OBSCURA_WEB_DIR", "");
+    if !web.is_empty() {
+        app = app.with_web(Web::load(Path::new(&web))?);
+        tracing::info!("offering the web app");
+    }
+    let app = Arc::new(app);
     let listener = tokio::net::TcpListener::bind(listen()?).await?;
     tracing::info!("serving {origin} on {}", listener.local_addr()?);
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;

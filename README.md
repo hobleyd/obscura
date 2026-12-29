@@ -3,7 +3,7 @@
 A self-hosted password manager for passwords, one-time codes and passkeys.
 Everything is encrypted on your devices; the server only ever holds ciphertext.
 
-> **Not ready to use.** The server and browser extensions work, but are new;
+> **Not ready to use.** The server, web app and browser extensions work, but are new;
 > the iPhone app hasn't been used on a real phone. Nobody independent has reviewed it. Keep your current password manager.
 
 ## Status
@@ -14,7 +14,7 @@ Everything is encrypted on your devices; the server only ever holds ciphertext.
 | Importers: Bitwarden, 2FAS | written, not yet tried on real exports |
 | Server (Docker) | written and tested, unreviewed |
 | Extensions: Firefox, Chrome, Edge | written and tested, unreviewed; not in the stores |
-| Web client | next |
+| Web app | written and tested, unreviewed |
 | iPhone and iPad: app and AutoFill | written, tested in the simulator only |
 | macOS and Safari | planned |
 | Android | planned |
@@ -26,6 +26,7 @@ Everything is encrypted on your devices; the server only ever holds ciphertext.
 - `crates/obscura-import`: reads exports on the device, including password-protected ones.
 - `crates/obscura-client`: a signed-in device: its saved copy, unsent changes and syncing. `crates/obscura-wasm` offers it to browsers and `crates/obscura-ffi` to phones.
 - `extension`: the browser extensions.
+- `web`: what the web app has in place of the extension's browser-only parts.
 - `apple`: the iPhone app. `Shared` is common to it and its AutoFill extension.
 - `crates/obscura-server`: the server. `compose.example.yml` shows how to run it.
 - [`docs/security.md`](docs/security.md): the threat model, the design and its known limits. Read this first.
@@ -58,6 +59,14 @@ cargo install --locked wasm-bindgen-cli --version 0.2.131
 On the server, `obscura-server invite <name>` makes the invitation a new account
 needs. To test in a real browser: `cargo build -p obscura-server`, then
 `extension/tests/flow.py firefox` (or `chrome`, `edge`).
+
+## Web app
+
+The server's image includes it, at the server's own address. It's the weakest
+client, since the server supplies its code ([why](docs/security.md#web-app)): use
+it when you can't use an extension or the phone app. To turn it off, set
+`OBSCURA_WEB_DIR` to an empty value. To test it: `scripts/build-web.sh`, then
+`web/test.py firefox` (or `chrome`, `edge`).
 
 ## iPhone app
 
