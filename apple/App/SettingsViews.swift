@@ -15,7 +15,12 @@ struct SettingsView: View {
                 } else {
                     Button("Turn on AutoFill") {
                         Task {
-                            autofill = await ASSettingsHelper.requestToTurnOnCredentialProviderExtension()
+                            guard await ASSettingsHelper.requestToTurnOnCredentialProviderExtension() else { return await check() }
+                            autofill = true
+                            // iOS can take a moment to agree that it's on, and takes no suggestions until then.
+                            for _ in 0..<20 where await !ASCredentialIdentityStore.shared.state().isEnabled {
+                                try? await Task.sleep(for: .milliseconds(250))
+                            }
                             await Suggestions.update(from: model.keeper)
                         }
                     }
@@ -37,7 +42,13 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Settings")
-        .task(id: phase) { autofill = await ASCredentialIdentityStore.shared.state().isEnabled }
+        .task(id: phase) { await check() }
+    }
+
+    /// Also when coming back from iOS's settings, where it may have been turned on.
+    private func check() async {
+        autofill = await ASCredentialIdentityStore.shared.state().isEnabled
+        await Suggestions.update(from: model.keeper)
     }
 }
 

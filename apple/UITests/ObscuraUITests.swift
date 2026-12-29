@@ -49,24 +49,39 @@ final class ObscuraUITests: XCTestCase {
         if element.waitForExistence(timeout: seconds) { press(element) }
     }
 
-    /// Goes through iOS's own sheets, whose words change between versions,
-    /// until `wanted` is there.
-    private func through(_ words: [String], to wanted: XCUIElement, line: UInt = #line) {
-        let end = Date(timeIntervalSinceNow: 45)
-        let any = NSPredicate(format: "label IN %@", words)
-        while Date() < end {
-            if wanted.exists { return }
+    /// iOS draws its sheets, and Obscura's inside them, from Safari or from its
+    /// home screen's process.
+    private func anywhere(_ words: [String]) -> XCUIElement? {
+        for place in [safari, springboard] {
             for kind in [XCUIElement.ElementType.button, .staticText] {
-                let found = safari.descendants(matching: kind).matching(any).firstMatch
-                if found.exists {
-                    picture("sheet")
-                    press(found)
-                    break
+                for word in words {
+                    let found = place.descendants(matching: kind).matching(NSPredicate(format: "label BEGINSWITH %@", word)).firstMatch
+                    if found.exists { return found }
                 }
             }
-            _ = wanted.waitForExistence(timeout: 2)
         }
-        tap(wanted, 1, line: line)
+        return nil
+    }
+
+    /// Goes through iOS's own sheets, whose words change between versions,
+    /// until `wanted` is there.
+    private func through(_ words: [String], to wanted: String, line: UInt = #line) -> XCUIElement? {
+        let end = Date(timeIntervalSinceNow: 45)
+        while Date() < end {
+            if let found = anywhere([wanted]) { return found }
+            if let next = anywhere(words) {
+                picture("sheet")
+                press(next)
+            }
+            Thread.sleep(forTimeInterval: 2)
+        }
+        let tree = XCTAttachment(string: safari.debugDescription + springboard.debugDescription)
+        tree.name = "tree"
+        tree.lifetime = .keepAlways
+        add(tree)
+        picture("no \(wanted)")
+        XCTFail("never got to \(wanted)", line: line)
+        return nil
     }
 
     func testEverything() throws {
@@ -129,12 +144,12 @@ final class ObscuraUITests: XCTestCase {
     private func passkeyInSafari() throws {
         open("/passkey")
         tap(safari.buttons["Make passkey"], 20)
-        through(["Add Passkey", "Continue"], to: safari.buttons["Save as a new item"])
+        guard let save = through(["Add Passkey", "Continue", "Use Face ID"], to: "Save as a new item") else { return }
         picture("5 make")
-        tap(safari.buttons["Save as a new item"])
-        XCTAssert(safari.staticTexts["Made it"].waitForExistence(timeout: 20))
+        press(save)
+        XCTAssert(safari.staticTexts["Made it"].waitForExistence(timeout: 20), "no passkey made")
         tap(safari.buttons["Use passkey"])
-        through(["Sign In", "Continue", "Use Passkey"], to: safari.staticTexts["Signed in"])
+        _ = through(["Sign In", "Continue", "Use Face ID"], to: "Signed in")
         picture("7 signed in")
     }
 
@@ -144,7 +159,19 @@ final class ObscuraUITests: XCTestCase {
         picture("8 suggestion")
         // The suggestion above the keyboard.
         let suggestion = safari.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'me' AND label CONTAINS 'localhost'")).firstMatch
-        tap(suggestion)
+        if suggestion.waitForExistence(timeout: 10) {
+            press(suggestion)
+        } else {
+            XCTFail("no suggestion above the keyboard")
+            // The long way round.
+            tap(safari.buttons["Passwords"])
+            if let row = through(["Obscura", "Use Face ID"], to: "Test site") {
+                picture("8 choose")
+                press(row)
+            }
+        }
+        Thread.sleep(forTimeInterval: 6)
+        picture("8 filled")
         tap(safari.buttons["Go"], 20)
         XCTAssert(safari.staticTexts["Welcome"].waitForExistence(timeout: 20))
     }
