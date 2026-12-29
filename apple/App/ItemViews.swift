@@ -138,15 +138,36 @@ struct EditView: View {
     @State private var secret = ""
     @State private var problem: String?
     @State private var deleting = false
+    @State private var changed = false
+    @State private var leaving = false
+
+    /// A stray swipe back mustn't lose a new password.
+    private var unsaved: Bool { changed || !address.isEmpty || !secret.isEmpty }
 
     var body: some View {
         Form {
             ProblemRow(problem: problem)
-            if item != nil { fields(Binding { item ?? Item() } set: { item = $0 }) }
+            if item != nil {
+                fields(Binding { item ?? Item() } set: { new in
+                    if new != item { changed = true }
+                    item = new
+                })
+            }
         }
+        // Without the button there's no swipe either.
+        .navigationBarBackButtonHidden(unsaved)
         .navigationTitle(id == nil ? "New item" : "Edit")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { TaskButton("Save", problem: $problem, run: save).disabled(item?.title.isEmpty ?? true) }
+        .toolbar {
+            if unsaved { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { leaving = true } } }
+            ToolbarItem(placement: .primaryAction) {
+                TaskButton("Save", problem: $problem, run: save).disabled(item?.title.isEmpty ?? true)
+            }
+        }
+        .confirmationDialog("Discard your changes?", isPresented: $leaving, titleVisibility: .visible) {
+            Button("Discard changes", role: .destructive) { _ = model.path.popLast() }
+            Button("Keep editing", role: .cancel) {}
+        }
         .task {
             guard item == nil else { return }
             guard let id else { return item = Item() }
