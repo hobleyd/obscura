@@ -198,7 +198,10 @@ that iOS starts for each request; both open the same encrypted file.
 - **Suggestions above the keyboard** need iOS to hold a list of usernames, sites
   and passkey ids (never passwords or codes). It exists only while AutoFill is
   on. iOS decides which to suggest, by domain, so a suggestion can appear on
-  another host of the same site even if the login is for one exact address.
+  another host of the same site even if the login is for one exact address, and
+  one saved for https can appear on an http page. The app isn't told which page
+  it's for, so it can't refuse. Logins for addresses with a port aren't
+  suggested; choose them from Obscura's list, which does check the address.
 - **The app locks** 20 seconds after it's left, hides its contents in the app
   switcher, and puts copied secrets on this phone's clipboard only, for a minute.
 
