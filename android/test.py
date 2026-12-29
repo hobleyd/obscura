@@ -199,13 +199,30 @@ class Emulator:
             self.process.kill()
 
 
+def locked():
+    return "isKeyguardShowing=true" in shell("dumpsys window | grep -m1 isKeyguardShowing", check=False)
+
+
 def enrol():
     """A screen lock and a finger, through Android's settings."""
+    shell("svc power stayon true; settings put system screen_off_timeout 1800000")
     shell(f"locksettings set-pin {PIN}")
-    shell("am start -W -a android.settings.FINGERPRINT_ENROLL")
-    end = time.time() + 120
+    time.sleep(3)
+    end = time.time() + 150
+    opened = 0
     while time.time() < end:
+        # A phone that has only just started may lock once it has a PIN.
+        if locked():
+            shell("input keyevent WAKEUP; wm dismiss-keyguard")
+            time.sleep(1.5)
+            shell(f"input text {PIN}; input keyevent ENTER")
+            time.sleep(2)
+            continue
         nodes = screen()
+        if not any(n.package == "com.android.settings" for n in nodes) and time.time() - opened > 10:
+            opened = time.time()
+            shell("am start -W -a android.settings.FINGERPRINT_ENROLL")
+            continue
         if find(re.compile(r"(?i)fingerprint added.*|.*added"), nodes):
             tap(find(re.compile(r"(?i)done|next"), nodes) or nodes[0])
             return shell("input keyevent HOME")
