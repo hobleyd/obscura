@@ -51,19 +51,32 @@ struct Keychain: Secrets {
         let asking = LAContext()
         asking.localizedFallbackTitle = ""
         asking.localizedCancelTitle = "Use master password"
-        do {
-            guard try await asking.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "Unlock your passwords")
-            else { return nil }
-        } catch let error as LAError {
-            switch error.code {
-            case .userCancel, .userFallback, .appCancel, .systemCancel: return nil
-            case .biometryLockout: throw Problem("Face ID is locked. Use your master password.")
-            case .biometryNotAvailable, .biometryNotEnrolled: throw Problem("Face ID is off for Obscura. Use your master password.")
-            default: throw Problem("Face ID didn't work (\(error.code.rawValue)). Try again, or use your master password.")
+        var early = 0
+        while true {
+            do {
+                guard try await asking.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "Unlock your passwords")
+                else { return nil }
+                break
+            } catch let error as LAError where error.code == .notInteractive && early < 8 {
+                // AutoFill's screen has only just been put up.
+                early += 1
+                try await Task.sleep(for: .milliseconds(250))
+            } catch let error as LAError {
+                guard let problem = problem(with: error) else { return nil }
+                throw problem
             }
         }
         guard let data = take("quick-unlock", asking).1 else { return nil }
         return try? JSONDecoder().decode(QuickUnlock.self, from: data)
+    }
+    /// Nil if the person would just rather type.
+    private func problem(with error: LAError) -> Problem? {
+        switch error.code {
+        case .userCancel, .userFallback, .appCancel, .systemCancel: nil
+        case .biometryLockout: Problem("Face ID is locked. Use your master password.")
+        case .biometryNotAvailable, .biometryNotEnrolled: Problem("Face ID is off for Obscura. Use your master password.")
+        default: Problem("Face ID didn't work (\(error.code.rawValue)). Try again, or use your master password.")
+        }
     }
 
     /// Readable only with a face or finger enrolled now: adding another makes

@@ -210,7 +210,7 @@ final class ObscuraUITests: XCTestCase {
             tap(user, until: { keyboard.exists && !sheet.exists })
         }
         picture("9 keyboard")
-        let key = safari.buttons.matching(NSPredicate(format: "label IN {'Passwords', 'AutoFill Passwords', 'AutoFill Password'}")).firstMatch
+        let key = safari.buttons.matching(NSPredicate(format: "label IN {'Passwords', 'AutoFill Passwords', 'AutoFill Password', 'Password Auto-fill'}")).firstMatch
         tap(key)
         guard let row = through(["Obscura", "Use Face ID"], to: "Test site") else { return }
         picture("9 choose")
