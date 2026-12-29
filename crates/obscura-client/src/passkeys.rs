@@ -1,6 +1,7 @@
 //! Passkeys for a browser: what `navigator.credentials` would have done.
 //!
-//! `origin` must come from the browser, never from the page.
+//! `origin` must come from the browser, never from the page. On systems that
+//! check the site themselves (iOS), the methods without an `origin` do.
 
 use crate::Client;
 use data_encoding::BASE64URL_NOPAD;
@@ -20,6 +21,24 @@ pub struct Choice {
     pub title: String,
     pub credential_id: String,
     pub user_name: String,
+}
+
+/// Raw bytes, for systems that make the client data themselves.
+#[derive(Clone, Debug)]
+pub struct Registered {
+    pub credential_id: String,
+    pub authenticator_data: Vec<u8>,
+    pub attestation_object: Vec<u8>,
+    pub public_key: Vec<u8>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Signed {
+    pub credential_id: String,
+    pub authenticator_data: Vec<u8>,
+    pub signature: Vec<u8>,
+    /// base64url
+    pub user_handle: String,
 }
 
 /// The parts of a creation request that matter here. Bytes are base64url.
@@ -96,6 +115,10 @@ impl Client {
     /// named; empty means any.
     pub fn passkeys(&self, origin: &str, rp_id: &str, allowed: &[String]) -> Result<Vec<Choice>> {
         page(origin, rp_id)?;
+        Ok(self.passkeys_for(rp_id, allowed))
+    }
+
+    pub fn passkeys_for(&self, rp_id: &str, allowed: &[String]) -> Vec<Choice> {
         let mut found = Vec::new();
         for (id, item) in self.all() {
             for p in &item.passkeys {
@@ -109,7 +132,7 @@ impl Client {
                 }
             }
         }
-        Ok(found)
+        found
     }
 
     /// Makes a passkey and saves it, in `into` or a new item.
@@ -123,6 +146,24 @@ impl Client {
     ) -> Result<Created> {
         let url = page(origin, &request.rp_id)?;
         let client_data = client_data("webauthn.create", &request.challenge, &url)?;
+        let made = self.register_passkey(request, into, verified, now)?;
+        Ok(Created {
+            credential_id: made.credential_id,
+            client_data_json: encode(&client_data),
+            authenticator_data: encode(&made.authenticator_data),
+            attestation_object: encode(&made.attestation_object),
+            public_key: encode(&made.public_key),
+        })
+    }
+
+    /// `create_passkey` without the client data; the challenge isn't used.
+    pub fn register_passkey(
+        &mut self,
+        request: &NewPasskey,
+        into: Option<Uuid>,
+        verified: bool,
+        now: u64,
+    ) -> Result<Registered> {
         let user = decode(&request.user_id)?;
         let made =
             Passkey::create(&request.rp_id, &user, &request.user_name, &request.display_name, verified, now)?;
@@ -140,12 +181,11 @@ impl Client {
         let id = made.passkey.credential_id.clone();
         item.passkeys.push(made.passkey);
         self.save(into, item, now)?;
-        Ok(Created {
+        Ok(Registered {
             credential_id: id,
-            client_data_json: encode(&client_data),
-            authenticator_data: encode(&made.authenticator_data),
-            attestation_object: encode(&made.attestation_object),
-            public_key: encode(&made.public_key_der),
+            authenticator_data: made.authenticator_data,
+            attestation_object: made.attestation_object,
+            public_key: made.public_key_der,
         })
     }
 
@@ -160,16 +200,39 @@ impl Client {
     ) -> Result<Used> {
         let url = page(origin, rp_id)?;
         let client_data = client_data("webauthn.get", challenge, &url)?;
-        let passkey = self
-            .get(item)
-            .and_then(|i| i.passkeys.iter().find(|p| p.credential_id == credential_id && p.rp_id == rp_id))
-            .ok_or(Error::RelyingParty)?;
-        let signed = passkey.sign(&Sha256::digest(&client_data).into(), verified)?;
+        let signed =
+            self.sign_passkey(rp_id, Some(item), credential_id, &Sha256::digest(&client_data), verified)?;
         Ok(Used {
-            credential_id: passkey.credential_id.clone(),
+            credential_id: signed.credential_id,
             client_data_json: encode(&client_data),
             authenticator_data: encode(&signed.authenticator_data),
             signature: encode(&signed.signature),
+            user_handle: signed.user_handle,
+        })
+    }
+
+    /// `use_passkey` given the client data's hash. `item` is for when several
+    /// items hold the same credential.
+    pub fn sign_passkey(
+        &self,
+        rp_id: &str,
+        item: Option<Uuid>,
+        credential_id: &str,
+        hash: &[u8],
+        verified: bool,
+    ) -> Result<Signed> {
+        let hash = hash.try_into().map_err(|_| Error::Invalid("passkey request"))?;
+        let passkey = self
+            .all()
+            .filter(|(id, _)| item.is_none_or(|wanted| wanted == *id))
+            .flat_map(|(_, i)| &i.passkeys)
+            .find(|p| p.credential_id == credential_id && p.rp_id == rp_id)
+            .ok_or(Error::RelyingParty)?;
+        let signed = passkey.sign(hash, verified)?;
+        Ok(Signed {
+            credential_id: passkey.credential_id.clone(),
+            authenticator_data: signed.authenticator_data,
+            signature: signed.signature,
             user_handle: passkey.user_handle.clone(),
         })
     }

@@ -4,3 +4,6 @@
 /exports/
 .env
 __pycache__/
+/apple/Generated/
+/apple/*.xcodeproj/
+/apple/Local.xcconfig

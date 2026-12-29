@@ -165,12 +165,17 @@ impl Association {
         }
     }
 
-    /// "example" for https://www.example.com: for suggesting, never for filling.
-    pub fn site_label(&self) -> Option<&str> {
+    /// "example.com" for https://www.example.com. None where nothing is above the host.
+    pub fn registrable(&self) -> Option<&str> {
         match self {
-            Self::Website { host, .. } => registrable(host)?.split('.').next(),
+            Self::Website { host, .. } => registrable(host),
             _ => None,
         }
+    }
+
+    /// "example" for https://www.example.com: for suggesting, never for filling.
+    pub fn site_label(&self) -> Option<&str> {
+        self.registrable()?.split('.').next()
     }
 
     pub fn matches(&self, target: &Target) -> Match {

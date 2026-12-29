@@ -1,0 +1,140 @@
+// The parts the app and the AutoFill extension share, against a real server.
+// Runs on Linux or macOS: scripts/test-swift-engine.sh
+import Foundation
+
+final class MemorySecrets: Secrets, @unchecked Sendable {
+    var key: String?
+    var quick: QuickUnlock?
+    func secretKey() throws -> String? { key }
+    func keep(secretKey: String) throws { key = secretKey }
+    func quickUnlock() async throws -> QuickUnlock? { quick }
+    func keep(quickUnlock: QuickUnlock) throws { quick = quickUnlock }
+    func forgetQuickUnlock() { quick = nil }
+    func forgetEverything() { (key, quick) = (nil, nil) }
+}
+
+func check(_ ok: Bool..., what: String, line: Int = #line) {
+    guard ok.allSatisfy(\.self) else {
+        print("FAILED at line \(line): \(what)")
+        exit(1)
+    }
+}
+
+func fails(_ what: String, line: Int = #line, _ body: () async throws -> Void) async -> Error {
+    do { try await body() } catch { return error }
+    print("FAILED at line \(line): \(what) should have been refused")
+    exit(1)
+}
+
+func folder(_ name: String) throws -> URL {
+    let url = URL(fileURLWithPath: CommandLine.arguments[3]).appending(path: name)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}
+
+func item(_ title: String, _ password: String = "p") -> Item {
+    var item = Item()
+    (item.title, item.password) = (title, password)
+    return item
+}
+
+let (server, invite) = (CommandLine.arguments[1], CommandLine.arguments[2])
+let password = "correct horse battery staple"
+
+let keychain = MemorySecrets()
+let phone = try folder("phone")
+let app = Keeper(folder: phone, secrets: keychain)
+let refused = await fails("a bad invitation") {
+    _ = try await app.create(server: server, invite: "wrong", password: password, device: "Phone")
+}
+check((refused as? ServerError)?.code == "bad_invite" && !app.isSetUp, what: "a refused account leaves nothing")
+let kit = try await app.create(server: server, invite: invite, password: password, device: "Phone")
+let onDisk = try String(contentsOf: phone.appending(path: "profile.json"), encoding: .utf8)
+check(!onDisk.contains(kit.secret_key), what: "the secret key stays out of the file")
+print("made an account")
+
+let id = try await app.save(nil, item("One", "hunter2"))
+await app.sync()
+try await check(app.unsent == 0, app.status.online, app.status.problem == nil, what: "it synced: \(app.status)")
+
+// The extension, sharing the file and keychain.
+let autofill = Keeper(folder: phone, secrets: keychain)
+_ = await fails("reading while locked") { _ = try await autofill.list() }
+try await check(autofill.unlockQuickly(), what: "Face ID is enough")
+try await check(autofill.item(id).password == "hunter2", what: "it reads what the app saved")
+let made = try await autofill.createPasskey("example.com", user: Data("user".utf8), name: "me", into: nil)
+let app2 = "ios:ABCDE12345.com.example.app"
+try await check(autofill.propose(id, app2)?.display == "com.example.app", what: "it offers to add the app")
+try await autofill.associate(id, app2)
+try await check(app.list(at: app2).first?.matches == 2, what: "the app sees that")
+try await check(app.passkeys(for: "example.com", allowed: []).map(\.credential_id) == [made.credentialId], what: "and the passkey")
+var edited = try await app.item(id)
+edited.notes = "n"
+_ = try await app.save(id, edited)
+try await check(autofill.item(id).places.count == 1, autofill.item(id).notes == "n", what: "neither undoes the other")
+let used = try await app.usePasskey("example.com", made.credentialId, hash: Data(count: 32))
+check(used.userHandle == Data("user".utf8).base64url && used.authenticatorData[32] & 4 != 0, what: "the passkey signs")
+_ = await fails("the wrong site") { _ = try await app.usePasskey("evil.net", made.credentialId, hash: Data(count: 32)) }
+print("shared it with the extension")
+
+// Both at once, many times.
+try await withThrowingTaskGroup(of: Void.self) { group in
+    for keeper in [app, autofill] {
+        group.addTask { for n in 0..<8 { _ = try await keeper.save(nil, item("Many \(n)")); await keeper.sync() } }
+    }
+    try await group.waitForAll()
+}
+await app.sync()
+try await check(app.list(search: "many").count == 16, app.unsent == 0, what: "nothing lost or doubled")
+try await check(app.list(search: "conflicting").isEmpty, what: "no false conflicts")
+print("synced both at once")
+
+// Another device, with the kit.
+let laptop = Keeper(folder: try folder("laptop"), secrets: MemorySecrets())
+let wrong = await fails("a wrong password") {
+    try await laptop.join(server: kit.server, account: kit.account, secretKey: kit.secret_key, password: "no", device: "L")
+}
+check(Problem.words(for: wrong) == "Wrong password.", what: "in words: \(Problem.words(for: wrong))")
+try await laptop.join(server: kit.server, account: kit.account, secretKey: kit.secret_key, password: password, device: "Laptop")
+try await check(laptop.list().count == 18, laptop.item(id).password == "hunter2", what: "it gets everything")
+let devices = try await laptop.devices()
+check(devices.count == 2 && devices.filter(\.current).map(\.name) == ["Laptop"], what: "both devices are listed")
+try await laptop.signOut(devices.first { !$0.current }!.id)
+_ = try await app.save(nil, item("After signing out"))
+await app.sync()
+try await check(app.unsent == 0, what: "a signed-out device with the keys signs in again")
+print("joined another device")
+
+// Locking.
+await app.lock()
+_ = await fails("reading while locked") { _ = try await app.list() }
+_ = await fails("a wrong password") { try await app.unlock(password: "no") }
+try await app.unlock(password: password)
+var old = keychain.quick!
+old.at.running -= QuickUnlock.lasts
+old.at.wall -= QuickUnlock.lasts
+keychain.quick = old
+try await check(!autofill.unlockQuickly(), keychain.quick == nil, what: "after 14 days the password is due")
+let restarted = QuickUnlock(session: "", at: Moment(wall: Moment.now.wall - 3600, running: Moment.now.running + 9999))
+check(!restarted.good(), what: "and after a restart")
+let later = QuickUnlock(session: "", at: Moment(wall: Moment.now.wall - 9e6, running: 100))
+check(!later.good(now: Moment(wall: Moment.now.wall, running: 5000)), what: "even one that has been running longer")
+print("locked and unlocked")
+
+// Importing.
+let export = #"{"encrypted":false,"items":[{"type":1,"name":"Imported","login":{"username":"u","password":"p"}}]}"#
+try await check(app.preview(Data(export.utf8), password: "").items == 1, what: "it reads the export")
+try await check(app.importPreviewed(joined: []) == 1, app.list(search: "imported").count == 1, what: "it imports")
+
+// No server.
+kill(pid_t(CommandLine.arguments[4])!, SIGTERM)
+try await Task.sleep(for: .seconds(1))
+await app.sync()
+try await check(!app.status.online, app.status.problem == nil, app.unsent == 1, what: "offline, with a change waiting")
+try await check(app.item(id).password == "hunter2", what: "and still working")
+
+_ = await fails("forgetting without the password") { try await app.forget(password: "no") }
+try await app.forget(password: password)
+check(!app.isSetUp && keychain.key == nil, what: "forgotten")
+_ = await fails("the extension carrying on") { _ = try await autofill.list() }
+print("all passed")

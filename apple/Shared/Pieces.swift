@@ -1,0 +1,143 @@
+import SwiftUI
+
+extension Color {
+    static let obscura = Color(uiColor: UIColor {
+        $0.userInterfaceStyle == .dark
+            ? UIColor(red: 0.50, green: 0.82, blue: 0.75, alpha: 1) : UIColor(red: 0.12, green: 0.36, blue: 0.32, alpha: 1)
+    })
+}
+
+/// Runs one thing at a time, and says what went wrong.
+struct TaskButton<Label: View>: View {
+    var role: ButtonRole?
+    @Binding var problem: String?
+    var run: () async throws -> Void
+    @ViewBuilder var label: () -> Label
+    @State private var busy = false
+
+    var body: some View {
+        Button(role: role) {
+            busy = true
+            problem = nil
+            Task {
+                do { try await run() } catch { problem = Problem.words(for: error) }
+                busy = false
+            }
+        } label: {
+            if busy { ProgressView() } else { label() }
+        }
+        .disabled(busy)
+    }
+}
+
+extension TaskButton where Label == Text {
+    init(_ title: String, role: ButtonRole? = nil, problem: Binding<String?>, run: @escaping () async throws -> Void) {
+        self.init(role: role, problem: problem, run: run) { Text(title) }
+    }
+}
+
+/// Why something didn't work, as the first row of a form.
+struct ProblemRow: View {
+    var problem: String?
+    var body: some View {
+        if let problem {
+            Label(problem, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.red)
+                .accessibilityIdentifier("problem")
+        }
+    }
+}
+
+struct RowLabel: View {
+    var row: Row
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(row.name)
+            Text(row.detail).font(.subheadline).foregroundStyle(.secondary)
+        }
+        .lineLimit(1)
+    }
+}
+
+/// Face ID first, then the master password.
+struct UnlockView: View {
+    var keeper: Keeper
+    /// Face ID straight away, without a tap.
+    var eager = true
+    var opened: () async -> Void
+    @State private var password = ""
+    @State private var problem: String?
+    @State private var asked = false
+
+    var body: some View {
+        Form {
+            Section {
+                ProblemRow(problem: problem)
+                SecureField("Master password", text: $password)
+                    .textContentType(.password)
+                    .submitLabel(.go)
+                    .accessibilityIdentifier("master")
+                TaskButton("Unlock", problem: $problem) {
+                    try await keeper.unlock(password: password)
+                    password = ""
+                    await opened()
+                }
+                .disabled(password.isEmpty)
+            } footer: {
+                Text("It's also needed after a restart and every 14 days.")
+            }
+            Section {
+                TaskButton("Use Face ID", problem: $problem) { try await quickly() }
+            }
+        }
+        .task {
+            guard eager, !asked else { return }
+            asked = true
+            do { try await quickly() } catch { problem = Problem.words(for: error) }
+        }
+    }
+
+    private func quickly() async throws {
+        if try await keeper.unlockQuickly() { await opened() }
+    }
+}
+
+/// Shown when a login is used somewhere it isn't saved for.
+struct OfferView: View {
+    var title: String
+    /// Nil if iOS didn't say where.
+    var proposal: Proposal?
+    var add: () async throws -> Void
+    var once: () async throws -> Void
+    @State private var problem: String?
+
+    var body: some View {
+        Form {
+            ProblemRow(problem: problem)
+            if let proposal {
+                Section {
+                    Text(proposal.display).font(.headline.monospaced()).textSelection(.enabled)
+                    ForEach(proposal.warnings, id: \.self) {
+                        Label($0.words, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    }
+                } header: {
+                    Text("\(title) isn't saved for")
+                } footer: {
+                    Text("Add it only if you know it uses the same login.")
+                }
+                Section {
+                    TaskButton("Add and fill", problem: $problem, run: add)
+                    TaskButton("Fill just this once", problem: $problem, run: once)
+                }
+            } else {
+                Section {
+                    TaskButton("Fill anyway", problem: $problem, run: once)
+                } footer: {
+                    Text("iOS didn't say which app or website is asking, so Obscura can't check that it's the right one.")
+                }
+            }
+        }
+        .navigationTitle("Different place")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}

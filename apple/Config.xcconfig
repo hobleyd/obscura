@@ -1,0 +1,4 @@
+// Yours go in Local.xcconfig, which git ignores: DEVELOPMENT_TEAM = ABCDE12345
+// and, unless you publish this app, an OBSCURA_ID of your own.
+OBSCURA_ID = au.com.sharpblue.obscura
+#include? "Local.xcconfig"

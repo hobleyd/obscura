@@ -1,0 +1,158 @@
+import SwiftUI
+
+struct WelcomeView: View {
+    var body: some View {
+        List {
+            Section {
+                NavigationLink { CreateView() } label: {
+                    VStack(alignment: .leading) {
+                        Text("I have an invitation").font(.headline)
+                        Text("Make a new account").foregroundStyle(.secondary)
+                    }
+                }
+                NavigationLink { JoinView() } label: {
+                    VStack(alignment: .leading) {
+                        Text("I already use Obscura").font(.headline)
+                        Text("Add this device, using your emergency kit").foregroundStyle(.secondary)
+                    }
+                }
+            } footer: {
+                Text("Your passwords are encrypted on this device before they're sent to your server, which can't read them.")
+            }
+        }
+        .navigationTitle("Obscura")
+    }
+}
+
+/// A field for things autocorrect would ruin.
+struct ExactField: View {
+    var name: String
+    @Binding var text: String
+    var prompt = ""
+    var body: some View {
+        LabeledContent(name) {
+            TextField(name, text: $text, prompt: Text(prompt))
+                .multilineTextAlignment(.trailing)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .accessibilityIdentifier(name)
+        }
+    }
+}
+
+struct CreateView: View {
+    @Environment(Model.self) private var model
+    @State private var server = ""
+    @State private var invite = ""
+    @State private var password = ""
+    @State private var again = ""
+    @State private var device = UIDevice.current.name
+    @State private var problem: String?
+
+    var body: some View {
+        Form {
+            ProblemRow(problem: problem)
+            Section {
+                ExactField(name: "Server", text: $server, prompt: "https://vault.example").keyboardType(.URL)
+                ExactField(name: "Invitation", text: $invite)
+                ExactField(name: "Device name", text: $device)
+            }
+            Section {
+                // Not `.newPassword`: iOS would offer to save this elsewhere.
+                SecureField("Master password", text: $password).textContentType(.oneTimeCode).accessibilityIdentifier("Master password")
+                SecureField("Master password again", text: $again).textContentType(.oneTimeCode).accessibilityIdentifier("Again")
+            } footer: {
+                Text("At least 12 characters: four or more random words are strong and easy to type. No one can reset it for you.")
+            }
+            TaskButton("Create account", problem: $problem) {
+                guard password.count >= 12 else { throw Problem("The master password needs at least 12 characters.") }
+                guard password == again else { throw Problem("The two passwords are different.") }
+                model.created(try await model.keeper.create(server: server, invite: invite, password: password, device: device))
+            }
+            .disabled(server.isEmpty || invite.isEmpty || password.isEmpty || device.isEmpty)
+        }
+        .navigationTitle("New account")
+    }
+}
+
+struct JoinView: View {
+    @Environment(Model.self) private var model
+    @State private var server = ""
+    @State private var account = ""
+    @State private var secret = ""
+    @State private var password = ""
+    @State private var device = UIDevice.current.name
+    @State private var problem: String?
+
+    var body: some View {
+        Form {
+            ProblemRow(problem: problem)
+            Section {
+                ExactField(name: "Server", text: $server, prompt: "https://vault.example").keyboardType(.URL)
+                ExactField(name: "Account id", text: $account)
+                ExactField(name: "Secret key", text: $secret, prompt: "OB1-…").textInputAutocapitalization(.characters)
+            } header: {
+                Text("From your emergency kit")
+            } footer: {
+                Text("To scan them from paper, tap a field and choose Scan Text.")
+            }
+            Section {
+                SecureField("Master password", text: $password).textContentType(.oneTimeCode).accessibilityIdentifier("Master password")
+                ExactField(name: "Device name", text: $device)
+            }
+            TaskButton("Add this device", problem: $problem) {
+                try await model.keeper.join(
+                    server: server, account: account, secretKey: secret, password: password, device: device)
+                await model.opened()
+            }
+            .disabled(server.isEmpty || account.isEmpty || secret.isEmpty || password.isEmpty || device.isEmpty)
+        }
+        .navigationTitle("Add this device")
+    }
+}
+
+struct KitView: View {
+    @Environment(Model.self) private var model
+    var kit: Kit
+    var first = false
+    @State private var saved = false
+
+    private var lines: [(String, String)] {
+        [("Server", kit.server), ("Account id", kit.account), ("Secret key", kit.secret_key)]
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(lines, id: \.0) { name, value in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(name).font(.subheadline).foregroundStyle(.secondary)
+                        Text(value).monospaced().textSelection(.enabled).accessibilityIdentifier("kit \(name)")
+                    }
+                }
+            } footer: {
+                Text("You need this and your master password to use Obscura anywhere new. Without it, your passwords can't be recovered by anyone.")
+            }
+            Section {
+                Button("Print", systemImage: "printer", action: printKit)
+                if first {
+                    Toggle("I've printed this or written it down, and put it somewhere safe", isOn: $saved)
+                    Button("Done") { Task { await model.opened() } }.disabled(!saved)
+                }
+            }
+        }
+        .navigationTitle("Emergency kit")
+    }
+
+    private func printKit() {
+        let rows = lines.map { "<p>\($0.0)<br><b style='font-family:monospace'>\($0.1)</b></p>" }.joined()
+        let page = UIMarkupTextPrintFormatter(markupText: """
+            <h1>Obscura emergency kit</h1>\(rows)<p>Master password (by hand, if you wish)<br><br>______________________________</p>
+            <p>With this and the master password, anyone can read everything in the vault.</p>
+            """)
+        page.perPageContentInsets = UIEdgeInsets(top: 72, left: 72, bottom: 72, right: 72)
+        let printer = UIPrintInteractionController.shared
+        printer.printFormatter = page
+        printer.present(animated: true)
+    }
+}

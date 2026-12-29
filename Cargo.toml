@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/obscura-client", "crates/obscura-core", "crates/obscura-import", "crates/obscura-server", "crates/obscura-wasm"]
+members = ["crates/obscura-client", "crates/obscura-core", "crates/obscura-ffi", "crates/obscura-import", "crates/obscura-server", "crates/obscura-wasm"]
 
 [workspace.package]
 version = "0.1.0"

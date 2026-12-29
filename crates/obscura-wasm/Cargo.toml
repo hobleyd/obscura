@@ -16,11 +16,7 @@ doc = false
 undocumented_unsafe_blocks = "deny"
 
 [dependencies]
-data-encoding.workspace = true
 obscura-client = { path = "../obscura-client" }
 obscura-core = { path = "../obscura-core" }
-obscura-import = { path = "../obscura-import" }
-serde.workspace = true
-serde_json.workspace = true
 # Must match the wasm-bindgen command (scripts/build-extension.sh checks).
 wasm-bindgen = "=0.2.131"

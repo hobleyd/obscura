@@ -1,0 +1,81 @@
+import Foundation
+import LocalAuthentication
+import Security
+
+/// Shared by the app and its AutoFill extension through their app group.
+/// Nothing here leaves the device, not even in a backup.
+struct Keychain: Secrets {
+    static let group = Bundle.main.object(forInfoDictionaryKey: "ObscuraGroup") as! String
+
+    static var folder: URL {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)!
+    }
+
+    private func query(_ name: String) -> [CFString: Any] {
+        [
+            kSecClass: kSecClassGenericPassword, kSecAttrService: "obscura", kSecAttrAccount: name,
+            kSecAttrAccessGroup: Self.group, kSecUseDataProtectionKeychain: true,
+        ]
+    }
+
+    private func put(_ name: String, _ value: Data, _ protection: [CFString: Any]) throws {
+        SecItemDelete(query(name) as CFDictionary)
+        let item = query(name).merging(protection) { $1 }.merging([kSecValueData: value]) { $1 }
+        let status = SecItemAdd(item as CFDictionary, nil)
+        guard status == errSecSuccess else { throw Problem("The keychain refused to save (\(status)).") }
+    }
+
+    private func take(_ name: String, _ context: LAContext) -> (OSStatus, Data?) {
+        let ask = query(name).merging([kSecReturnData: true, kSecUseAuthenticationContext: context]) { $1 }
+        var found: CFTypeRef?
+        let status = SecItemCopyMatching(ask as CFDictionary, &found)
+        return (status, found as? Data)
+    }
+
+    func secretKey() throws -> String? {
+        let (status, data) = take("secret-key", LAContext())
+        if status == errSecItemNotFound { return nil }
+        guard let data else { throw Problem("The keychain can't be read (\(status)).") }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    func keep(secretKey: String) throws {
+        try put("secret-key", Data(secretKey.utf8), [kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly])
+    }
+
+    func quickUnlock() async throws -> QuickUnlock? {
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        // Whether there is one, before bothering anyone.
+        guard take("quick-unlock", context).0 != errSecItemNotFound else { return nil }
+        let asking = LAContext()
+        asking.localizedFallbackTitle = ""
+        asking.localizedCancelTitle = "Use master password"
+        guard (try? await asking.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "Unlock your passwords")) == true
+        else { return nil }
+        guard let data = take("quick-unlock", asking).1 else { return nil }
+        return try? JSONDecoder().decode(QuickUnlock.self, from: data)
+    }
+
+    /// Readable only with a face or finger enrolled now: adding another makes
+    /// it unreadable for good, and the password is asked for.
+    func keep(quickUnlock: QuickUnlock) throws {
+        #if targetEnvironment(simulator)
+        let when = kSecAttrAccessibleWhenUnlockedThisDeviceOnly // it has no passcode
+        #else
+        let when = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
+        #endif
+        forgetQuickUnlock()
+        guard LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil),
+            let access = SecAccessControlCreateWithFlags(nil, when, .biometryCurrentSet, nil)
+        else { throw Problem("Face ID isn't set up.") }
+        try put("quick-unlock", JSONEncoder().encode(quickUnlock), [kSecAttrAccessControl: access])
+    }
+
+    func forgetQuickUnlock() { SecItemDelete(query("quick-unlock") as CFDictionary) }
+
+    func forgetEverything() {
+        forgetQuickUnlock()
+        SecItemDelete(query("secret-key") as CFDictionary)
+    }
+}

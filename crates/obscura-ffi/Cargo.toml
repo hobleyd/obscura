@@ -1,0 +1,30 @@
+[package]
+name = "obscura-ffi"
+description = "obscura-client for the phone apps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+repository.workspace = true
+
+[lib]
+crate-type = ["lib", "staticlib", "cdylib"]
+doc = false
+
+[[bin]]
+name = "uniffi-bindgen"
+required-features = ["bindgen"]
+
+[features]
+# Only for the command that writes the Swift (and later Kotlin) side.
+bindgen = ["uniffi/cli"]
+
+# Not the workspace's lints: UniFFI's generated glue needs `unsafe`.
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+[dependencies]
+obscura-client = { path = "../obscura-client" }
+obscura-core = { path = "../obscura-core" }
+thiserror.workspace = true
+uniffi = "0.33"

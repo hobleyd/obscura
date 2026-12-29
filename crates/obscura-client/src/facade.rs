@@ -1,0 +1,543 @@
+//! `Client` for programs in other languages (the browser extensions through
+//! obscura-wasm, the phone apps through obscura-ffi), so that they all follow
+//! the same rules. Structured values cross as JSON; `now` is Unix seconds.
+//!
+//! `at` says where something is wanted: a page's address, or `ios:` and an
+//! App ID. It must come from the browser or the system.
+
+use crate::{
+    Client, Joining,
+    passkeys::{NewPasskey, Registered, Signed},
+};
+use data_encoding::BASE64;
+use obscura_core::{
+    Uuid,
+    api::Challenge,
+    item::Item,
+    matching::{Association, Scope, Target},
+    secret::SecretString,
+    totp::Totp,
+};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+
+/// What to show the person. Never holds a secret.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct Failure(String);
+
+impl Failure {
+    fn new(text: &str) -> Self {
+        Self(text.into())
+    }
+}
+
+impl From<obscura_core::Error> for Failure {
+    fn from(e: obscura_core::Error) -> Self {
+        Self(e.to_string())
+    }
+}
+
+impl From<obscura_import::Error> for Failure {
+    fn from(e: obscura_import::Error) -> Self {
+        Self(e.to_string())
+    }
+}
+
+impl From<serde_json::Error> for Failure {
+    /// serde's message can quote the text, which may be a secret.
+    fn from(_: serde_json::Error) -> Self {
+        Self::new("unexpected data")
+    }
+}
+
+pub type Outcome<T> = Result<T, Failure>;
+
+fn to_json(value: &impl Serialize) -> Outcome<String> {
+    Ok(serde_json::to_string(value)?)
+}
+
+fn from_json<T: DeserializeOwned>(text: &str) -> Outcome<T> {
+    Ok(serde_json::from_str(text)?)
+}
+
+fn uuid(text: &str) -> Outcome<Uuid> {
+    Uuid::parse_str(text.trim()).map_err(|_| Failure::new("that is not a valid id"))
+}
+
+/// Pages Obscura can't fill, such as about:blank, are nobody's.
+fn target(at: &str) -> Option<Target> {
+    need(at).ok()
+}
+
+fn need(at: &str) -> Outcome<Target> {
+    Ok(match at.strip_prefix("ios:") {
+        Some(app) => Target::ios(app),
+        None => Target::web(at)?,
+    })
+}
+
+/// Items, codes, and which existing item each code seems to belong to.
+type Import = (Vec<Item>, Vec<Totp>, Vec<Option<usize>>);
+
+pub struct Obscura {
+    client: Client,
+    register: Option<String>,
+    import: Option<Import>,
+}
+
+impl From<Client> for Obscura {
+    fn from(client: Client) -> Self {
+        Self { client, register: None, import: None }
+    }
+}
+
+impl Obscura {
+    pub fn create(server: &str, invite: &str, password: &SecretString, device: &str) -> Outcome<Obscura> {
+        let (client, register) = Client::create(server, invite, password, device)?;
+        Ok(Self { client, register: Some(to_json(&register)?), import: None })
+    }
+
+    /// The registration to send, once.
+    pub fn register(&mut self) -> Option<String> {
+        self.register.take()
+    }
+
+    pub fn unlock(profile: &str, password: &SecretString) -> Outcome<Obscura> {
+        Ok(Client::unlock(from_json(profile)?, password)?.into())
+    }
+
+    pub fn resume(profile: &str, session: &str) -> Outcome<Obscura> {
+        let session = BASE64.decode(session.as_bytes()).map_err(|_| Failure::new("unexpected data"))?;
+        Ok(Client::resume(from_json(profile)?, &session)?.into())
+    }
+
+    pub fn check_password(&self, password: &SecretString) -> bool {
+        self.client.check_password(password)
+    }
+
+    pub fn profile(&self) -> Outcome<String> {
+        to_json(self.client.profile())
+    }
+
+    /// The profile without its secret key, and that key, for platforms with a
+    /// keychain to put it in. `whole` puts them back together.
+    pub fn parts(&self) -> Outcome<(String, String)> {
+        let mut profile = self.client.profile().clone();
+        let secret = std::mem::take(&mut profile.secret_key);
+        Ok((to_json(&profile)?, secret.expose().to_owned()))
+    }
+
+    pub fn session(&self) -> String {
+        BASE64.encode(&self.client.session())
+    }
+
+    /// Everything a new device needs besides the password.
+    pub fn kit(&self) -> String {
+        let p = self.client.profile();
+        json!({ "server": p.server, "account": p.record.account, "secret_key": p.secret_key }).to_string()
+    }
+
+    pub fn challenge(&self) -> String {
+        let p = self.client.profile();
+        json!({ "account": p.record.account, "device": p.device }).to_string()
+    }
+
+    pub fn sign_in(&self, challenge: &str) -> Outcome<String> {
+        to_json(&self.client.sign_in(&from_json::<Challenge>(challenge)?.nonce)?)
+    }
+
+    pub fn set_token(&mut self, token: &str) {
+        self.client.set_token(token);
+    }
+
+    pub fn token(&self) -> Option<String> {
+        self.client.token().map(|t| t.expose().to_owned())
+    }
+
+    pub fn vault(&self) -> String {
+        self.client.profile().vault.id.to_string()
+    }
+
+    pub fn version(&self) -> u64 {
+        self.client.version()
+    }
+
+    pub fn unsent(&self) -> usize {
+        self.client.unsent()
+    }
+
+    /// How many conflicts there were.
+    pub fn apply(&mut self, contents: &str) -> Outcome<usize> {
+        Ok(self.client.apply(from_json(contents)?)?.conflicts)
+    }
+
+    pub fn commit(&mut self) -> Outcome<Option<String>> {
+        self.client.commit()?.map(|c| to_json(&c)).transpose()
+    }
+
+    pub fn committed(&mut self) -> Outcome<()> {
+        Ok(self.client.committed()?)
+    }
+
+    pub fn list(&self, at: &str, search: &str) -> Outcome<String> {
+        to_json(&self.client.list(target(at).as_ref(), search))
+    }
+
+    /// Without its passkeys' private keys, which nothing outside needs.
+    pub fn get(&self, id: &str) -> Outcome<String> {
+        let item = self.client.get(uuid(id)?).ok_or_else(|| Failure::new("no such item"))?;
+        let mut value = serde_json::to_value(item)?;
+        for passkey in value["passkeys"].as_array_mut().into_iter().flatten() {
+            passkey.as_object_mut().map(|p| p.remove("private_key"));
+        }
+        Ok(value.to_string())
+    }
+
+    /// An item as `get` gives it, changed. Passkeys can be dropped, not altered.
+    pub fn save(&mut self, id: Option<&str>, item: &str, now: u64) -> Outcome<String> {
+        let id = id.map(uuid).transpose()?;
+        let mut value: Value = from_json(item)?;
+        let kept: Vec<String> = value["passkeys"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| Some(p["credential_id"].as_str()?.to_owned()))
+            .collect();
+        value.as_object_mut().map(|v| v.remove("passkeys"));
+        let mut item: Item = serde_json::from_value(value)?;
+        if let Some(old) = id.and_then(|id| self.client.get(id)) {
+            item.passkeys =
+                old.passkeys.iter().filter(|p| kept.contains(&p.credential_id)).cloned().collect();
+        }
+        Ok(self.client.save(id, item, now)?.to_string())
+    }
+
+    pub fn delete(&mut self, id: &str) -> Outcome<()> {
+        Ok(self.client.delete(uuid(id)?)?)
+    }
+
+    pub fn is_for(&self, id: &str, at: &str) -> Outcome<bool> {
+        let id = uuid(id)?;
+        Ok(target(at).is_some_and(|t| self.client.is_for(id, &t)))
+    }
+
+    /// The offer to add this page to the item, or None if it's there already.
+    pub fn propose(&self, id: &str, at: &str) -> Outcome<Option<String>> {
+        self.client.propose(uuid(id)?, &need(at)?)?.map(|p| to_json(&p)).transpose()
+    }
+
+    pub fn associate(&mut self, id: &str, at: &str, now: u64) -> Outcome<()> {
+        Ok(self.client.associate(uuid(id)?, &need(at)?, now)?)
+    }
+
+    pub fn codes(&self, id: &str, now: u64) -> Outcome<String> {
+        let item = self.client.get(uuid(id)?).ok_or_else(|| Failure::new("no such item"))?;
+        let codes: Vec<Value> = item
+            .totp
+            .iter()
+            .filter_map(|t| {
+                Some(json!({ "code": t.code(now).ok()?, "left": t.seconds_left(now), "issuer": t.issuer }))
+            })
+            .collect();
+        to_json(&codes)
+    }
+
+    // ---- passkeys ----
+
+    pub fn passkeys(&self, origin: &str, rp_id: &str, allowed: &str) -> Outcome<String> {
+        to_json(&self.client.passkeys(origin, rp_id, &from_json::<Vec<String>>(allowed)?)?)
+    }
+
+    pub fn passkey_homes(&self, origin: &str) -> Outcome<String> {
+        to_json(&self.client.passkey_homes(origin)?)
+    }
+
+    pub fn create_passkey(
+        &mut self,
+        origin: &str,
+        request: &str,
+        into: Option<&str>,
+        verified: bool,
+        now: u64,
+    ) -> Outcome<String> {
+        let into = into.map(uuid).transpose()?;
+        to_json(&self.client.create_passkey(
+            origin,
+            &from_json::<NewPasskey>(request)?,
+            into,
+            verified,
+            now,
+        )?)
+    }
+
+    pub fn use_passkey(
+        &self,
+        origin: &str,
+        rp_id: &str,
+        challenge: &str,
+        item: &str,
+        credential: &str,
+        verified: bool,
+    ) -> Outcome<String> {
+        to_json(&self.client.use_passkey(origin, rp_id, challenge, uuid(item)?, credential, verified)?)
+    }
+
+    /// For systems that check the site and make the client data themselves.
+    pub fn register_passkey(
+        &mut self,
+        request: &NewPasskey,
+        into: Option<&str>,
+        verified: bool,
+        now: u64,
+    ) -> Outcome<Registered> {
+        let into = into.map(uuid).transpose()?;
+        Ok(self.client.register_passkey(request, into, verified, now)?)
+    }
+
+    pub fn sign_passkey(
+        &self,
+        rp_id: &str,
+        credential: &str,
+        hash: &[u8],
+        verified: bool,
+    ) -> Outcome<Signed> {
+        Ok(self.client.sign_passkey(rp_id, None, credential, hash, verified)?)
+    }
+
+    pub fn passkeys_for(&self, rp_id: &str, allowed: &[String]) -> Outcome<String> {
+        to_json(&self.client.passkeys_for(rp_id, allowed))
+    }
+
+    /// What a system needs to suggest logins by itself: names and places only.
+    pub fn identities(&self) -> Outcome<String> {
+        let mut found = Vec::new();
+        for (id, item) in self.client.all() {
+            for a in &item.associations {
+                let place = match a {
+                    Association::Website { host, port: None, scope: Scope::Site, insecure: false } => {
+                        ("domain", a.registrable().unwrap_or(host).to_owned())
+                    }
+                    Association::Website { host, port, insecure, .. } => {
+                        let scheme = if *insecure { "http" } else { "https" };
+                        let port = port.map(|p| format!(":{p}")).unwrap_or_default();
+                        ("url", format!("{scheme}://{host}{port}"))
+                    }
+                    Association::IosApp { bundle_id, team_id: Some(team) } => {
+                        ("app", format!("{team}.{bundle_id}"))
+                    }
+                    _ => continue,
+                };
+                let user = if item.username.is_empty() { &item.title } else { &item.username };
+                for (kind, has) in [("password", !item.password.is_empty()), ("code", !item.totp.is_empty())]
+                {
+                    if has {
+                        found.push(json!({ "kind": kind, "item": id, "place": place.0, "at": place.1, "user": user }));
+                    }
+                }
+            }
+            for p in &item.passkeys {
+                let user = if p.user_name.is_empty() { &item.title } else { &p.user_name };
+                found.push(json!({
+                    "kind": "passkey", "item": id, "place": "domain", "at": p.rp_id, "user": user,
+                    "credential": p.credential_id, "handle": p.user_handle,
+                }));
+            }
+        }
+        to_json(&found)
+    }
+
+    // ---- importing ----
+
+    /// Reads an export and says what's in it. Nothing is saved until `import`.
+    pub fn preview(&mut self, file: &[u8], password: Option<&SecretString>) -> Outcome<String> {
+        use obscura_import::{Error, bitwarden, suggest, twofas};
+        let password = password.map(SecretString::expose).filter(|p| !p.is_empty());
+        let (items, codes, notices) = match bitwarden::read(file, password) {
+            Ok((items, notices)) => (items, vec![], notices),
+            Err(Error::Format(_)) => match twofas::read(file, password) {
+                Ok((codes, notices)) => (vec![], codes, notices),
+                Err(Error::Format(_)) => return Err(Failure::new("this is not a Bitwarden or 2FAS export")),
+                Err(e) => return Err(e.into()),
+            },
+            Err(e) => return Err(e.into()),
+        };
+        let existing: Vec<Item> = self.client.all().map(|(_, i)| i.clone()).collect();
+        let homes = suggest(&existing, &codes);
+        let shown: Vec<Value> = codes
+            .iter()
+            .zip(&homes)
+            .map(|(c, home)| {
+                let home = home.map(|i| format!("{} ({})", existing[i].title, existing[i].username));
+                json!({ "issuer": c.issuer, "account": c.account, "home": home })
+            })
+            .collect();
+        let notices: Vec<Value> =
+            notices.iter().map(|n| json!({ "entry": n.entry, "message": n.message })).collect();
+        let passkeys: usize = items.iter().map(|i| i.passkeys.len()).sum();
+        let summary =
+            json!({ "items": items.len(), "passkeys": passkeys, "codes": shown, "notices": notices });
+        self.import = Some((items, codes, homes));
+        Ok(summary.to_string())
+    }
+
+    /// Saves what `preview` read. `joined` lists the codes to put in the login
+    /// suggested for them; the rest become items of their own.
+    pub fn import(&mut self, joined: &str, now: u64) -> Outcome<usize> {
+        let joined: Vec<usize> = from_json(joined)?;
+        let (mut items, codes, homes) =
+            self.import.take().ok_or_else(|| Failure::new("choose a file first"))?;
+        let ids: Vec<Uuid> = self.client.all().map(|(id, _)| id).collect();
+        let count = items.len() + codes.len();
+        for (n, code) in codes.into_iter().enumerate() {
+            match homes[n].filter(|_| joined.contains(&n)).and_then(|i| ids.get(i)) {
+                Some(&id) => {
+                    let mut item = self.client.get(id).ok_or_else(|| Failure::new("no such item"))?.clone();
+                    if !item.totp.contains(&code) {
+                        item.totp.push(code);
+                        self.client.save(Some(id), item, now)?;
+                    }
+                }
+                None => items.push(Item {
+                    title: code.issuer.clone(),
+                    username: code.account.clone(),
+                    totp: vec![code],
+                    created: now,
+                    modified: now,
+                    ..Item::default()
+                }),
+            }
+        }
+        self.client.import(items)?;
+        Ok(count)
+    }
+}
+
+/// A new device for an account that exists; see `Client::join`.
+pub struct Join(Joining);
+
+impl Join {
+    pub fn new(
+        server: &str,
+        record: &str,
+        secret_key: &str,
+        password: &SecretString,
+        device: &str,
+    ) -> Outcome<Join> {
+        Ok(Self(Client::join(server, from_json(record)?, secret_key, password, device)?))
+    }
+
+    pub fn challenge(&self) -> String {
+        json!({ "account": self.0.account(), "device": self.0.device() }).to_string()
+    }
+
+    pub fn sign_in(&self, challenge: &str) -> Outcome<String> {
+        to_json(&self.0.sign_in(&from_json::<Challenge>(challenge)?.nonce)?)
+    }
+
+    pub fn finish(self, vaults: &str, token: &str) -> Outcome<Obscura> {
+        let vaults: Vec<obscura_core::api::VaultSummary> = from_json(vaults)?;
+        let first = vaults.first().ok_or_else(|| Failure::new("this account has no vault"))?;
+        Ok(self.0.finish(first, token)?.into())
+    }
+}
+
+/// See `Obscura::parts`.
+pub fn whole(profile: &str, secret_key: &str) -> Outcome<String> {
+    let mut profile: Value = from_json(profile)?;
+    profile["secret_key"] = secret_key.into();
+    Ok(profile.to_string())
+}
+
+pub fn origin(server: &str) -> Outcome<String> {
+    Ok(obscura_core::api::origin(server)?)
+}
+
+pub fn check_id(id: &str) -> Outcome<String> {
+    Ok(uuid(id)?.to_string())
+}
+
+pub fn generate(length: usize, symbols: bool) -> String {
+    obscura_core::generate::password(length, symbols).expose().to_owned()
+}
+
+/// Typed text to the form items hold, or an error to show.
+pub fn website(address: &str, exact: bool) -> Outcome<String> {
+    to_json(&Association::website(address, if exact { Scope::Host } else { Scope::Site })?)
+}
+
+pub fn totp(text: &str) -> Outcome<String> {
+    to_json(&Totp::parse(text)?)
+}
+
+/// Whether a page may use a relying party id; if not, the browser can say why.
+pub fn may_use(origin: &str, rp_id: &str) -> bool {
+    target(origin).is_some_and(|t| match t {
+        Target::Web(url) => obscura_core::passkey::check_rp_id(&url, rp_id).is_ok(),
+        _ => false,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pw() -> SecretString {
+        SecretString::new("m")
+    }
+
+    fn new() -> Obscura {
+        Obscura::create("https://v.example", "x", &pw(), "d").unwrap()
+    }
+
+    #[test]
+    fn private_keys_stay_inside_and_survive_an_edit() {
+        let mut o = new();
+        let request = NewPasskey {
+            rp_id: "example.com".into(),
+            rp_name: "Example".into(),
+            user_id: "dXNlcg".into(),
+            user_name: "me".into(),
+            display_name: "Me".into(),
+            challenge: String::new(),
+        };
+        let made = o.register_passkey(&request, None, true, 1).unwrap();
+        let rows: Vec<Value> = from_json(&o.list("https://example.com", "").unwrap()).unwrap();
+        let id = rows[0]["id"].as_str().unwrap().to_owned();
+        let item = o.get(&id).unwrap();
+        assert!(item.contains(&made.credential_id) && !item.contains("private_key"));
+        o.save(Some(&id), &item.replace("Example", "Renamed"), 2).unwrap();
+        assert!(o.sign_passkey("example.com", &made.credential_id, &[0; 32], true).is_ok());
+        assert!(o.sign_passkey("evil.net", &made.credential_id, &[0; 32], true).is_err());
+        assert!(o.sign_passkey("example.com", &made.credential_id, &[0; 31], true).is_err());
+        assert!(o.passkeys_for("evil.net", &[]).unwrap() == "[]");
+        assert!(!o.identities().unwrap().contains("private_key"));
+    }
+
+    #[test]
+    fn the_secret_key_can_be_kept_apart() {
+        let o = new();
+        let (profile, secret) = o.parts().unwrap();
+        assert!(secret.starts_with("OB1-") && !profile.contains(&secret));
+        assert!(Obscura::unlock(&profile, &pw()).is_err());
+        assert!(Obscura::unlock(&whole(&profile, &secret).unwrap(), &pw()).is_ok());
+        assert!(Obscura::resume(&whole(&profile, &secret).unwrap(), &o.session()).is_ok());
+    }
+
+    #[test]
+    fn apps_are_places_too() {
+        let mut o = new();
+        let id = o.save(None, r#"{"title":"T","username":"me","password":"p"}"#, 1).unwrap();
+        let app = "ios:ABCDE12345.com.example.app";
+        assert!(!o.is_for(&id, app).unwrap());
+        assert!(o.propose(&id, app).unwrap().unwrap().contains("com.example.app"));
+        o.associate(&id, app, 2).unwrap();
+        o.associate(&id, "https://login.example.com", 2).unwrap();
+        assert!(o.is_for(&id, app).unwrap() && !o.is_for(&id, "ios:ZZZZZ12345.com.example.app").unwrap());
+        let known = o.identities().unwrap();
+        assert!(
+            known.contains(r#""at":"ABCDE12345.com.example.app""#)
+                && known.contains(r#""at":"https://login.example.com""#)
+        );
+    }
+}
