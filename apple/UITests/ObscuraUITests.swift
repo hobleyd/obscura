@@ -39,6 +39,13 @@ final class ObscuraUITests: XCTestCase {
         element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
+    /// A sheet can close between finding its button and pressing it, which
+    /// XCTest counts as failing.
+    private func pressIfStillThere(_ element: XCUIElement) {
+        guard let frame = try? element.snapshot().frame else { return }
+        springboard.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+    }
+
     private func type(_ text: String, into element: XCUIElement, line: UInt = #line) {
         tap(element, line: line)
         element.typeText(text)
@@ -90,7 +97,7 @@ final class ObscuraUITests: XCTestCase {
                 guard let next = anywhere([word]) else { continue }
                 picture("sheet")
                 pressed[word] = Date()
-                press(next)
+                pressIfStillThere(next)
                 break
             }
             Thread.sleep(forTimeInterval: 2)
