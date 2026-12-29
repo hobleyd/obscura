@@ -80,12 +80,18 @@ final class ObscuraUITests: XCTestCase {
     /// Goes through iOS's own sheets, whose words change between versions,
     /// until `wanted` is there.
     private func through(_ words: [String], to wanted: String, line: UInt = #line) -> XCUIElement? {
-        let end = Date(timeIntervalSinceNow: 45)
+        let end = Date(timeIntervalSinceNow: 60)
+        var pressed: [String: Date] = [:]
         while Date() < end {
             if let found = anywhere([wanted]) { return found }
-            if let next = anywhere(words) {
+            // A sheet can still be there, on its way out, after its button worked.
+            let due = words.filter { (pressed[$0] ?? .distantPast).timeIntervalSinceNow < -12 }
+            for word in due {
+                guard let next = anywhere([word]) else { continue }
                 picture("sheet")
+                pressed[word] = Date()
                 press(next)
+                break
             }
             Thread.sleep(forTimeInterval: 2)
         }
