@@ -1,7 +1,7 @@
 """A website with passkeys and a login form, for ObscuraUITests. It checks
 passkeys as a real one would, with `cryptography`."""
 
-import base64, hashlib, http.server, json, secrets, sys
+import base64, hashlib, http.server, json, secrets, sys, urllib.parse
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
@@ -67,7 +67,9 @@ class Site(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"])).decode()
         if self.path == "/check":
-            return self.answer("Welcome" if body == "user=me&pw=hunter2-test" else "Wrong", page=True)
+            who = urllib.parse.parse_qs(body)
+            right = who.get("pw") == ["hunter2-test"] and who.get("user") in (["me"], ["plain"])
+            return self.answer(f"<p>Welcome {who['user'][0]}</p>" if right else "<p>Wrong</p>", page=True)
         try:
             self.answer(check(self.path[1:], json.loads(body)))
         except (AssertionError, InvalidSignature, KeyError, ValueError) as e:
