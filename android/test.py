@@ -23,7 +23,8 @@ APP = "au.com.sharpblue.obscura.debug"
 MASTER = "correct horse battery staple"
 PIN = "2580"
 SERIAL = "emulator-5590"
-PROMPT = re.compile("(?i)touch the fingerprint sensor")
+# By its icon: Android's words for it vary. It keeps itself out of pictures.
+PROMPT = re.compile("biometric_icon")
 
 
 def free_port():
