@@ -49,6 +49,20 @@ final class ObscuraUITests: XCTestCase {
         if element.waitForExistence(timeout: seconds) { press(element) }
     }
 
+    /// Safari can show a page well before it takes taps on it.
+    private func tap(_ element: XCUIElement, until worked: () -> Bool, line: UInt = #line) {
+        guard element.waitForExistence(timeout: 20) else { return XCTFail("no \(element)", line: line) }
+        for _ in 0..<8 {
+            press(element)
+            for _ in 0..<10 {
+                if worked() { return }
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+        }
+        picture("ignored")
+        XCTFail("tapping \(element) did nothing", line: line)
+    }
+
     /// iOS draws its sheets, and Obscura's inside them, from Safari or from its
     /// home screen's process.
     private func anywhere(_ words: [String]) -> XCUIElement? {
@@ -143,19 +157,19 @@ final class ObscuraUITests: XCTestCase {
 
     private func passkeyInSafari() throws {
         open("/passkey")
-        tap(safari.buttons["Make passkey"], 20)
+        tap(safari.buttons["Make passkey"], until: { !safari.staticTexts["Ready"].exists })
         guard let save = through(["Add Passkey", "Continue", "Use Face ID"], to: "Save as a new item") else { return }
         picture("5 make")
         press(save)
         XCTAssert(safari.staticTexts["Made it"].waitForExistence(timeout: 20), "no passkey made")
-        tap(safari.buttons["Use passkey"])
+        tap(safari.buttons["Use passkey"], until: { !safari.staticTexts["Made it"].exists })
         _ = through(["Sign In", "Continue", "Use Face ID"], to: "Signed in")
         picture("7 signed in")
     }
 
     private func passwordInSafari() throws {
         open("/login")
-        tap(safari.textFields["User"], 20)
+        tap(safari.textFields["User"], until: { safari.keyboards.firstMatch.exists })
         picture("8 suggestion")
         // The suggestion above the keyboard.
         let suggestion = safari.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'me' AND label CONTAINS 'localhost'")).firstMatch
