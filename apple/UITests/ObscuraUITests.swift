@@ -42,6 +42,26 @@ final class ObscuraUITests: XCTestCase {
         if element.waitForExistence(timeout: seconds) { element.tap() }
     }
 
+    /// Goes through iOS's own sheets, whose words change between versions,
+    /// until `wanted` is there.
+    private func through(_ words: [String], to wanted: XCUIElement, line: UInt = #line) {
+        let end = Date(timeIntervalSinceNow: 45)
+        let any = NSPredicate(format: "label IN %@", words)
+        while Date() < end {
+            if wanted.exists { return }
+            for kind in [XCUIElement.ElementType.button, .staticText] {
+                let found = safari.descendants(matching: kind).matching(any).firstMatch
+                if found.exists, found.isHittable {
+                    picture("sheet")
+                    found.tap()
+                    break
+                }
+            }
+            _ = wanted.waitForExistence(timeout: 2)
+        }
+        tap(wanted, 1, line: line)
+    }
+
     func testEverything() throws {
         app.launch()
         createAccount()
@@ -102,15 +122,12 @@ final class ObscuraUITests: XCTestCase {
     private func passkeyInSafari() throws {
         open("/passkey")
         tap(safari.buttons["Make passkey"], 20)
-        // iOS's own sheet, then Obscura's.
-        tapIfShown(safari.buttons["Continue"], 10)
+        through(["Add Passkey", "Continue"], to: safari.buttons["Save as a new item"])
         picture("5 make")
-        tap(safari.buttons["Save as a new item"], 20)
+        tap(safari.buttons["Save as a new item"])
         XCTAssert(safari.staticTexts["Made it"].waitForExistence(timeout: 20))
         tap(safari.buttons["Use passkey"])
-        picture("6 use")
-        tapIfShown(safari.buttons["Continue"], 10)
-        XCTAssert(safari.staticTexts["Signed in"].waitForExistence(timeout: 20))
+        through(["Sign In", "Continue", "Use Passkey"], to: safari.staticTexts["Signed in"])
         picture("7 signed in")
     }
 
