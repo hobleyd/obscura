@@ -322,8 +322,8 @@ def lock(env):
     shell("input keyevent HOME")
     time.sleep(7)
     shell(f"am start -W -n {APP}/obscura.app.MainActivity")
-    wait("master")
-    picture("locked")
+    # It asks by itself, on top of the lock screen.
+    wait(PROMPT)
     assert "Couldn't keep" not in adb("logcat", "-d", "-s", "Obscura"), "the finger wasn't kept"
     through([], "Test site")
 
@@ -390,7 +390,12 @@ def fill(env):
     through(["Fill just this once"], "Go", 30)
     picture("filled")
     tap("Go")
-    through([], "Welcome me", 20)
+    # Chrome doesn't always tell tests what a new page says, but the site knows.
+    end = time.time() + 20
+    while "right me" not in (log := (OUT / "site.log").read_text()):
+        assert time.time() < end and "wrong" not in log, "the site didn't get the right login"
+        time.sleep(0.5)
+    picture("welcome")
 
 
 @step("see the passkey in the app")

@@ -69,6 +69,7 @@ class Site(http.server.BaseHTTPRequestHandler):
         if self.path == "/check":
             who = urllib.parse.parse_qs(body)
             right = who.get("pw") == ["hunter2-test"] and who.get("user") in (["me"], ["plain"])
+            print("right" if right else "wrong", *who.get("user", []), flush=True)
             return self.answer(f"<p>Welcome {who['user'][0]}</p>" if right else "<p>Wrong</p>", page=True)
         try:
             self.answer(check(self.path[1:], json.loads(body)))
