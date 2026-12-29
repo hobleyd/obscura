@@ -74,3 +74,5 @@ jobs:
       - run: /usr/bin/python3 extension/tests/flow.py firefox
       - run: /usr/bin/python3 extension/tests/flow.py chrome
       - run: /usr/bin/python3 extension/tests/flow.py edge
+        env:
+          NO_SANDBOX: 1 # the runner's Edge has a sandbox helper with the wrong permissions
