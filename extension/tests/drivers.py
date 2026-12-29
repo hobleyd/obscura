@@ -222,7 +222,8 @@ class Chrome:
                     raise AssertionError(f"no answer to {method}")
                 data = os.read(self.into, 1 << 20)
                 if not data:
-                    raise AssertionError("the browser stopped; see browser.log")
+                    log = (self.profile / "browser.log").read_text(errors="replace")
+                    raise AssertionError(f"the browser stopped ({self.process.poll()}):\n{log[-3000:]}")
                 self.buffer += data
             line, _, self.buffer = self.buffer.partition(b"\0")
             got = json.loads(line)
