@@ -2,7 +2,8 @@
 """The app in an emulator of its own, with a real server and a website that
 checks passkeys.
 
-    scripts/build-android.sh && cargo build -p obscura-server
+    OBSCURA_KEYSTORE=... scripts/build-android.sh assembleDebug assembleRelease
+    cargo build -p obscura-server
     android/test.py
 
 Needs the Android SDK, hardware virtualisation (/dev/kvm), about 8 GB of disk and
@@ -411,7 +412,24 @@ def seen(env):
     picture("home again")
 
 
-STEPS = [create, add, lock, choose, passkey, switch, fill, seen]
+@step("start the release build, engine and all")
+def release(env):
+    """It's shrunk, which can lose what Rust looks for by name. It won't talk to a
+    server without https, so go as far as making the keys and failing to connect."""
+    apk = ROOT / "android/app/build/outputs/apk/release/app-release.apk"
+    adb("install", "-r", apk, timeout=180)
+    shell(f"am start -W -n {APP.removesuffix('.debug')}/obscura.app.MainActivity")
+    tap("I have an invitation")
+    type_in("Server", env["server"].replace("http:", "https:"))
+    type_in("Invitation", "none")
+    type_in("Master password", MASTER)
+    type_in("Again", MASTER)
+    tap_below("Create account")
+    said = wait("problem", 40).text
+    assert "reach" in said, said
+
+
+STEPS = [create, add, lock, choose, passkey, switch, fill, seen, release]
 
 
 def main():

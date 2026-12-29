@@ -4,7 +4,7 @@ A self-hosted password manager for passwords, one-time codes and passkeys.
 Everything is encrypted on your devices; the server only ever holds ciphertext.
 
 > **Not ready to use.** The server, web app and browser extensions work, but are new;
-> the iPhone app hasn't been used on a real phone. Nobody independent has reviewed it. Keep your current password manager.
+> the phone apps haven't been used on real phones. Nobody independent has reviewed it. Keep your current password manager.
 
 ## Status
 
@@ -17,7 +17,7 @@ Everything is encrypted on your devices; the server only ever holds ciphertext.
 | Web app | written and tested, unreviewed |
 | iPhone and iPad: app and AutoFill | written, tested in the simulator only |
 | macOS and Safari | planned |
-| Android | written, being tested |
+| Android | written, tested in the emulator only (Android 16) |
 | Sharing between family members | planned |
 
 ## Layout
@@ -108,8 +108,10 @@ same one, or Android refuses them.
 
 ```bash
 keytool -genkeypair -keystore ~/obscura.jks -alias obscura -keyalg EC -groupname secp256r1 -validity 10000
-export OBSCURA_KEYSTORE=~/obscura.jks OBSCURA_KEYSTORE_PASSWORD=...
+export OBSCURA_KEYSTORE=~/obscura.jks
+read -rs OBSCURA_KEYSTORE_PASSWORD && export OBSCURA_KEYSTORE_PASSWORD   # the one you just chose
 scripts/build-android.sh assembleRelease
+adb install -r android/app/build/outputs/apk/release/app-release.apk
 ```
 
 Then choose Obscura as the preferred service from the app's settings.
