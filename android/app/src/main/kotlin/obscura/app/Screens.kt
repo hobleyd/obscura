@@ -38,7 +38,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -427,7 +426,6 @@ private fun fills(context: Context): Pair<Boolean, Boolean> = Pair(
 @Composable
 private fun SettingsScreen(model: Model, back: () -> Unit, to: (Page) -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var on by remember { mutableStateOf(false to false) }
     LifecycleResumeEffect(Unit) {
         on = fills(context)
@@ -457,7 +455,7 @@ private fun SettingsScreen(model: Model, back: () -> Unit, to: (Page) -> Unit) {
         Choose("Devices signed in", "") { to(Page.Devices) }
         Choose("Show the emergency kit", "") { to(Page.AskKit) }
         HorizontalDivider()
-        Choose("Lock now", "") { scope.launch { model.lock() } }
+        Choose("Lock now", "") { model.scope.launch { model.lock() } }
         Choose("Remove from this phone", "") { to(Page.Remove) }
         Note("Obscura locks ${Model.GRACE / 1000} seconds after you leave it.")
     }

@@ -2,6 +2,7 @@ package obscura.app
 
 import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -35,7 +36,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +51,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -168,9 +169,11 @@ class Doing(private val launch: (suspend () -> Unit) -> Unit) {
     }
 }
 
+/** For the window, not the page: making an account ends its page, but still has to
+ *  offer to unlock with a finger. */
 @Composable
 fun doing(): Doing {
-    val scope = rememberCoroutineScope()
+    val scope = (LocalActivity.current as ComponentActivity).lifecycleScope
     return remember { Doing { work -> scope.launch { work() } } }
 }
 

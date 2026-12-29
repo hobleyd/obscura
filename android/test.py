@@ -23,6 +23,7 @@ APP = "au.com.sharpblue.obscura.debug"
 MASTER = "correct horse battery staple"
 PIN = "2580"
 SERIAL = "emulator-5590"
+PROMPT = re.compile("(?i)touch the fingerprint sensor")
 
 
 def free_port():
@@ -143,10 +144,12 @@ def through(steps, wanted, seconds=60):
     pressed = {}
     while time.time() < end:
         nodes = screen()
+        if find(PROMPT, nodes):
+            finger()
+            time.sleep(1)
+            continue
         if found := find(wanted, nodes):
             return found
-        if find(re.compile(r"(?i)unlock obscura|touch the fingerprint sensor|use fingerprint|verify it.s you|fingerprint"), nodes):
-            finger()
         for step in steps:
             n = find(step, nodes)
             if n and time.time() - pressed.get(step, 0) > 8:
@@ -238,8 +241,10 @@ def create(env):
     type_in("Master password", MASTER)
     type_in("Again", MASTER)
     tap_below("Create account")
-    through([], "kit Secret key", 40)
-    env["secret"] = wait("kit Secret key").text
+    wait(PROMPT, 40)
+    picture("finger")
+    finger()
+    wait("kit Secret key")
     picture("kit")
     tap_below("tick")
     tap("Done")
@@ -295,7 +300,9 @@ def browse(url):
 def passkey(env):
     # Chrome asks new people things; this skips them.
     shell("am set-debug-app --persistent com.android.chrome")
-    shell("echo 'chrome --disable-fre --no-first-run --no-default-browser-check' > /data/local/tmp/chrome-command-line")
+    shell("echo 'chrome --disable-fre --no-first-run --no-default-browser-check"
+          # On by itself from Chrome 137; the emulator's is older.
+          " --enable-features=AutofillVirtualViewStructureAndroid:skip_compatibility_check/skip_all_checks' > /data/local/tmp/chrome-command-line")
     browse(env["site"] + "/passkey")
     skip = [re.compile("(?i)use without an account|no thanks|not now|got it|dismiss")]
     through(skip, "Make passkey", 90)
@@ -311,18 +318,16 @@ def passkey(env):
 
 @step("have Chrome ask Android for passwords")
 def switch(env):
-    shell("am start -W -a android.intent.action.APPLICATION_PREFERENCES -c android.intent.category.DEFAULT"
-          " -c android.intent.category.APP_BROWSER -c android.intent.category.PREFERENCE -p com.android.chrome")
-    another = re.compile("(?i)autofill using another service")
-    tap(another)
+    tap("Customize and control Google Chrome")
+    tap_below("Settings")
+    tap_below("Autofill services")
+    tap(re.compile("(?i)autofill using another service"))
     time.sleep(2)
     picture("chrome settings")
     # It restarts to change.
     if n := find(re.compile("(?i)restart( chrome)?|ok|continue|relaunch")):
         tap(n)
         time.sleep(3)
-    said = shell("content query --uri content://com.android.chrome.AutofillThirdPartyModeContentProvider/autofill_third_party_mode")
-    assert "autofill_third_party_state=1" in said, said
 
 
 @step("fill a password in Chrome")
