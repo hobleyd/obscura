@@ -554,7 +554,7 @@ private fun AskDelete(count: Int, close: () -> Unit, delete: () -> Unit) = Alert
     close, title = { Text(if (count == 1) "Delete this item?" else "Delete these $count items?") },
     text = { Text(if (count == 1) "It goes from all your devices, with any passkeys in it." else "They go from all your devices, with any passkeys in them.") },
     dismissButton = { TextButton(close) { Text("Cancel") } },
-    confirmButton = { TextButton({ close(); delete() }, Modifier.testTag("really")) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+    confirmButton = { TextButton({ close(); delete() }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
 )
 
 @Composable

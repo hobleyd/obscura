@@ -432,7 +432,8 @@ def folders(env):
     wait("Plain site two")
     tap_below("Delete")
     picture("delete")
-    tap("really")
+    wait("Delete this item?")
+    tap("Delete")
     wait("Test site")
     assert not find("Shopping"), "its folder is still there"
 
