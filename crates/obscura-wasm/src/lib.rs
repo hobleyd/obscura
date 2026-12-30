@@ -134,8 +134,8 @@ impl Obscura {
         Ok(self.0.save(id.as_deref(), item, now as u64)?)
     }
 
-    pub fn delete(&mut self, id: &str) -> Js<()> {
-        Ok(self.0.delete(id)?)
+    pub fn delete(&mut self, ids: &str) -> Js<()> {
+        Ok(self.0.delete(ids)?)
     }
 
     pub fn folders(&self) -> Js<String> {

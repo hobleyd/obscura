@@ -378,7 +378,10 @@ actor Keeper {
         try change { vault, _ in try vault.renameFolder(from: from, to: to, now: now) }
     }
 
-    func delete(_ id: String) throws { try change { vault, _ in try vault.delete(id: id) } }
+    func delete(_ ids: [String]) throws {
+        let list = String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)
+        try change { vault, _ in try vault.delete(ids: list) }
+    }
 
     func isFor(_ id: String, _ place: String) throws -> Bool { try read { try $0.isFor(id: id, at: place) } }
 

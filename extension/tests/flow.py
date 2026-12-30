@@ -311,6 +311,18 @@ def flow(browser, server, site):
       await button("Remove this folder"); type("to", "Shops"); await press("Rename"); await says("Shops"); await press("‹ Back"); await says("Shops 2");
       const search = document.querySelector("[type=search]"); search.value = "shops"; search.oninput(); await wait(() => !document.querySelector("details") && document.querySelectorAll(".list li").length === 2, "both found by folder");""")
 
+    step("delete items")
+    ui(popup, """const search = document.querySelector("[type=search]"); search.value = ""; search.oninput();
+      const make = async (name) => { await press("Add"); await button("Generate"); type("title", name); await press("Save"); await button("Edit"); };
+      await make("Junk one"); await press("Delete"); await says("This can't be undone"); await press("Keep it"); await button("Edit");
+      await press("Delete"); await says("This can't be undone"); await press("Delete"); await says("Shops 2");
+      if (document.body.innerText.includes("Junk one")) throw new Error("still there");
+      await make("Junk two"); await press("‹ Back"); await line("Junk two"); await make("Junk three"); await press("‹ Back"); await press("Organise");
+      for (const name of ["Junk two", "Junk three"]) (await wait(() => [...document.querySelectorAll("label.check")].find((l) => l.innerText.startsWith(name)), name)).querySelector("input").click();
+      await press("Delete"); await says("these 2: Junk"); await press("Delete"); await says("Tick items"); await wait(() => !document.body.innerText.includes("Junk"), "end to the junk");
+      await press("‹ Back"); await says("Shops 2");""")
+    shot(popup, "15-deleted")
+
     step("remove it, and add it back with the kit")
     ui(popup, "await press('Settings'); await press('Remove from this browser'); await says('Your account and other devices'); type('password', args[0]); await press('Remove');", PASSWORD)
     left = "const ext = globalThis.browser ?? chrome; return JSON.stringify([(await ext.storage.local.get()).profile ?? null, (await ext.storage.session.get()).session ?? null])"

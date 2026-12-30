@@ -413,19 +413,28 @@ def seen(env):
     picture("home again")
 
 
-@step("put a login in a folder")
+@step("put a login in a folder, change it and delete it")
 def folders(env):
     tap("Organise")
     tap("tick Plain site")
     tap_below("Shopping")
     tap("move")
-    wait(re.compile("Tick what belongs.*"))
+    wait(re.compile("Tick items.*"))
     picture("organise")
     tap("Back")
     tap("Shopping")
     wait("Plain site")
     picture("folder")
-    tap("Back")
+    tap("Plain site")
+    tap("Edit")
+    type_in("Name", "Plain site two")
+    tap("Save")
+    wait("Plain site two")
+    tap_below("Delete")
+    picture("delete")
+    tap("really")
+    wait("Test site")
+    assert not find("Shopping"), "its folder is still there"
 
 
 @step("change the master password")

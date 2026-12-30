@@ -208,8 +208,8 @@ impl Vault {
         Ok(self.lock().save(id.as_deref(), item, now)?)
     }
 
-    pub fn delete(&self, id: &str) -> Outcome<()> {
-        Ok(self.lock().delete(id)?)
+    pub fn delete(&self, ids: &str) -> Outcome<()> {
+        Ok(self.lock().delete(ids)?)
     }
 
     pub fn folders(&self) -> Outcome<String> {

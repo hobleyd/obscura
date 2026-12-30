@@ -270,7 +270,7 @@ async function organise() {
     const mine = inside.map((row) => {
       const box = h("input", { type: "checkbox", value: row.id });
       const text = `${row.title} ${row.username} ${row.folder}`.toLowerCase();
-      return { box, text, line: h("label.check", box, h("span", row.title || "Untitled", " ", h("span.quiet.small", row.username))) };
+      return { box, text, name: row.title || "Untitled", line: h("label.check", box, h("span", row.title || "Untitled", " ", h("span.quiet.small", row.username))) };
     });
     boxes.push(...mine);
     const all = h("input", { type: "checkbox", ariaLabel: `All in ${name}` });
@@ -294,22 +294,32 @@ async function organise() {
       }
     },
   });
+  const ticked = () => {
+    const ids = boxes.filter(({ box }) => box.checked).map(({ box }) => box.value);
+    if (!ids.length) throw new Error("Tick at least one.");
+    return ids;
+  };
   await show(
     "Organise",
     home,
     null,
-    h("p", "Tick what belongs together, then choose its folder."),
+    h("p", "Tick items to move them to a folder, or delete them."),
     search,
     lists,
     h(
       "div.move",
       folder.parts,
       action("button.main", "Move", async () => {
-        const ids = boxes.filter(({ box }) => box.checked).map(({ box }) => box.value);
-        if (!ids.length) throw new Error("Tick at least one.");
+        const ids = ticked();
         await send("file", { ids, folder: folder.value });
         await organise();
         toast(`Moved ${ids.length}`);
+      }),
+      " ",
+      action("button.danger", "Delete", () => {
+        const ids = ticked();
+        const names = boxes.filter(({ box }) => box.checked).map(({ name }) => name).join(", ");
+        remove(ids, ids.length > 1 ? `these ${ids.length}: ${names}` : names, organise, organise);
       }),
     ),
   );
@@ -443,7 +453,10 @@ async function item(id) {
   await show(
     it.title || "Untitled",
     home,
-    action("button.plain", "Edit", () => edit(id, it)),
+    [
+      action("button.plain", "Edit", () => edit(id, it)),
+      h("button.plain.danger", { type: "button", onclick: () => remove([id], it.title, () => item(id)) }, "Delete"),
+    ],
     h(
       "dl",
       it.username && [h("dt", "Username"), h("dd", h("span", it.username), action("button.plain", "Copy", () => copy(it.username, "Username")))],
@@ -538,18 +551,19 @@ async function edit(id, it) {
         const saved = await send("save", { id: id ?? undefined, item: { ...it, title, folder: folder.value, username, password, notes, associations, totp, passkeys: left(passkeys) } });
         item(saved);
       },
-      id && h("button.danger", { type: "button", onclick: () => remove(id, it.title) }, "Delete"),
+      id && h("button.danger", { type: "button", onclick: () => remove([id], it.title, () => item(id)) }, "Delete"),
     ),
   );
 }
 
-function remove(id, title) {
+function remove(ids, title, back, done = home) {
+  const many = ids.length > 1;
   show(
-    "Delete item",
-    () => item(id),
+    many ? "Delete items" : "Delete item",
+    back,
     null,
-    h("p", "Delete ", h("strong", title), " and any passkeys in it, on all your devices? This can't be undone."),
-    h("div.buttons", action("button.danger", "Delete", async () => (await send("delete", { id }), home())), h("button", { type: "button", onclick: () => item(id) }, "Keep it")),
+    h("p", "Delete ", h("strong", title || "Untitled"), ` and any passkeys in ${many ? "them" : "it"}, on all your devices? This can't be undone.`),
+    h("div.buttons", action("button.danger", "Delete", async () => (await send("delete", { ids }), done())), h("button", { type: "button", onclick: back }, many ? "Keep them" : "Keep it")),
   );
 }
 

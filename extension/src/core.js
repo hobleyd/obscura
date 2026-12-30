@@ -417,8 +417,8 @@ export const commands = {
     sync();
   },
 
-  async delete({ id }) {
-    need().delete(id);
+  async delete({ ids }) {
+    need().delete(JSON.stringify(ids));
     await keep();
     sync();
   },

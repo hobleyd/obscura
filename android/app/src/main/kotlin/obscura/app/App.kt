@@ -168,6 +168,12 @@ class Model(private val context: Context) {
         changed()
     }
 
+    suspend fun delete(ids: Collection<String>) {
+        keeper.delete(ids)
+        path.clear()
+        changed()
+    }
+
     /** After any change made here. */
     suspend fun changed() {
         reload()

@@ -131,12 +131,23 @@ final class ObscuraUITests: XCTestCase {
         tap(app.buttons["Shopping"])
         picture("11 organise")
         tap(app.buttons["Move 1 to Shopping"])
-        XCTAssert(app.staticTexts["Tick what belongs together, then choose its folder."].waitForExistence(timeout: 10))
+        XCTAssert(app.staticTexts["Tick items to move them to a folder, or delete them."].waitForExistence(timeout: 10))
         tap(app.navigationBars.buttons.firstMatch)
         tap(app.staticTexts["Shopping"])
         XCTAssert(app.staticTexts["Plain site"].waitForExistence(timeout: 5), "it isn't in the folder")
         picture("11 folder")
-        tap(app.navigationBars.buttons.firstMatch)
+        // Changed and deleted from its own page.
+        tap(app.staticTexts["Plain site"])
+        tap(app.navigationBars.buttons["Edit"])
+        type(" two", into: app.textFields["Name"])
+        tap(app.buttons["Save"])
+        XCTAssert(app.navigationBars["Plain site two"].waitForExistence(timeout: 10), "it wasn't renamed")
+        app.swipeUp()
+        tap(app.buttons["Delete item"])
+        picture("11 delete")
+        tap(app.buttons["Delete"])
+        XCTAssert(app.staticTexts["Test site"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Shopping"].exists, "its folder is still there")
     }
 
     private func changePassword() {

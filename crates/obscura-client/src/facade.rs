@@ -74,6 +74,10 @@ fn target(at: &str) -> Option<Target> {
     need(at).ok()
 }
 
+fn uuids(json: &str) -> Outcome<Vec<Uuid>> {
+    from_json::<Vec<String>>(json)?.iter().map(|id| uuid(id)).collect()
+}
+
 fn need(at: &str) -> Outcome<Target> {
     Ok(if let Some(app) = at.strip_prefix("ios:") {
         Target::ios(app)
@@ -279,8 +283,10 @@ impl Obscura {
         Ok(self.client.save(id, item, now)?.to_string())
     }
 
-    pub fn delete(&mut self, id: &str) -> Outcome<()> {
-        Ok(self.client.delete(uuid(id)?)?)
+    /// `ids` is a JSON list.
+    pub fn delete(&mut self, ids: &str) -> Outcome<()> {
+        let ids = uuids(ids)?;
+        Ok(self.client.delete_all(&ids)?)
     }
 
     /// Folders in use, by name, then some to start with, whose `count` is 0.
@@ -298,8 +304,7 @@ impl Obscura {
 
     /// `ids` is a JSON list. An empty `folder` takes them out of theirs.
     pub fn file(&mut self, ids: &str, folder: &str, now: u64) -> Outcome<()> {
-        let ids = from_json::<Vec<String>>(ids)?.iter().map(|id| uuid(id)).collect::<Outcome<Vec<_>>>()?;
-        Ok(self.client.file(&ids, folder, now)?)
+        Ok(self.client.file(&uuids(ids)?, folder, now)?)
     }
 
     /// An empty `to` takes the folder away and keeps what was in it.

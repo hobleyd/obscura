@@ -9,7 +9,13 @@ struct ItemView: View {
     var body: some View {
         List {
             ProblemRow(problem: problem)
-            if let item { contents(item) }
+            if let item {
+                contents(item)
+                Section {
+                    Button("Edit") { model.path.append(.edit(id)) }
+                    DeleteButton(ids: [id]) { model.path = [] }
+                }
+            }
         }
         .navigationTitle(item.map { $0.title.isEmpty ? "Untitled" : $0.title } ?? "")
         .toolbar { Button("Edit") { model.path.append(.edit(id)) } }
@@ -130,6 +136,36 @@ struct CodesView: View {
     }
 }
 
+/// Asks first.
+struct DeleteButton: View {
+    @Environment(Model.self) private var model
+    var ids: [String]
+    var done: () async -> Void
+    @State private var asking = false
+    @State private var problem: String?
+
+    var body: some View {
+        ProblemRow(problem: problem)
+        Button(ids.count == 1 ? "Delete item" : "Delete \(ids.count) items", role: .destructive) { asking = true }
+            .confirmationDialog(
+                ids.count == 1
+                    ? "Delete this item, and any passkeys in it, on all your devices?"
+                    : "Delete these \(ids.count) items, and any passkeys in them, on all your devices?",
+                isPresented: $asking, titleVisibility: .visible
+            ) {
+                Button("Delete", role: .destructive) {
+                    Task {
+                        do {
+                            try await model.keeper.delete(ids)
+                            await done()
+                            await model.changed()
+                        } catch { problem = Problem.words(for: error) }
+                    }
+                }
+            }
+    }
+}
+
 struct EditView: View {
     @Environment(Model.self) private var model
     var id: String?
@@ -138,7 +174,6 @@ struct EditView: View {
     @State private var exact = false
     @State private var secret = ""
     @State private var problem: String?
-    @State private var deleting = false
     @State private var changed = false
     @State private var leaving = false
 
@@ -173,17 +208,6 @@ struct EditView: View {
             guard item == nil else { return }
             guard let id else { return item = Item() }
             do { item = try await model.keeper.item(id) } catch { problem = Problem.words(for: error) }
-        }
-        .confirmationDialog("Delete this item, and any passkeys in it, on all your devices?", isPresented: $deleting, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
-                Task {
-                    do {
-                        try await model.keeper.delete(id!)
-                        model.path = []
-                        await model.changed()
-                    } catch { problem = Problem.words(for: error) }
-                }
-            }
         }
     }
 
@@ -221,9 +245,7 @@ struct EditView: View {
             Text("Swipe left on one to remove it.")
         }
         Section("Notes") { TextField("Notes", text: item.notes, axis: .vertical).lineLimit(2...) }
-        if id != nil {
-            Section { Button("Delete item", role: .destructive) { deleting = true } }
-        }
+        if let id { Section { DeleteButton(ids: [id]) { model.path = [] } } }
     }
 
     private func save() async throws {

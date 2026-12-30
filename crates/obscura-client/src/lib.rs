@@ -691,8 +691,18 @@ impl Client {
     }
 
     pub fn delete(&mut self, id: Uuid) -> Result<()> {
-        self.get(id).ok_or(Error::Invalid("item"))?;
-        self.change(id, None)
+        self.delete_all(&[id])
+    }
+
+    /// All of them, or none.
+    pub fn delete_all(&mut self, ids: &[Uuid]) -> Result<()> {
+        if ids.iter().any(|id| self.get(*id).is_none()) {
+            return Err(Error::Invalid("item"));
+        }
+        for id in ids {
+            self.put(*id, None);
+        }
+        self.store_pending()
     }
 
     /// Those for `target` first, then by title.
@@ -1238,8 +1248,15 @@ pub(crate) mod tests {
 
         // All or none.
         ids.push(Uuid::new_v4());
+        assert!(a.delete_all(&ids).is_err());
+        assert_eq!(a.list(None, "").len(), 3);
         assert!(a.file(&ids, "Work", 8).is_err());
         assert!(a.folders().is_empty());
+
+        a.delete_all(&ids[..2]).unwrap();
+        server.sync(&mut a);
+        assert_eq!(server.sync(&mut b).conflicts, 0);
+        assert_eq!((titles(&a), titles(&b)), (vec!["Shop".to_string()], vec!["Shop".to_string()]));
     }
 
     #[test]

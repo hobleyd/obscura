@@ -280,7 +280,7 @@ class Keeper(context: Context) {
     suspend fun file(ids: Collection<String>, folder: String) = edit { it.file(JSONArray(ids).toString(), folder, now()) }
     /** An empty [to] takes the folder away and keeps what was in it. */
     suspend fun renameFolder(from: String, to: String) = edit { it.renameFolder(from, to, now()) }
-    suspend fun delete(id: String) = edit { it.delete(id) }
+    suspend fun delete(ids: Collection<String>) = edit { it.delete(JSONArray(ids).toString()) }
     suspend fun isFor(id: String, at: String) = read { it.isFor(id, at) }
     suspend fun propose(id: String, at: String) = read { v -> v.propose(id, at)?.let { Proposal(JSONObject(it)) } }
     suspend fun associate(id: String, at: String) = edit { it.associate(id, at, now()) }

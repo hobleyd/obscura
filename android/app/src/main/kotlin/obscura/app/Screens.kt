@@ -413,6 +413,7 @@ private fun OrganiseScreen(model: Model, back: () -> Unit) {
     var rows by remember { mutableStateOf(emptyList<Row>()) }
     var chosen by remember { mutableStateOf(emptySet<String>()) }
     var folder by remember { mutableStateOf("") }
+    var deleting by remember { mutableStateOf(false) }
     LaunchedEffect(search, model.rows) {
         try { rows = model.keeper.list(search = search) } catch (_: Problem) { }
         // Nothing that can't be seen is moved.
@@ -429,7 +430,7 @@ private fun OrganiseScreen(model: Model, back: () -> Unit) {
                 }
             }
         }
-        if (chosen.isEmpty()) Note("Tick what belongs together, then choose its folder.")
+        if (chosen.isEmpty()) Note("Tick items to move them to a folder, or delete them.")
         else {
             FolderField(model, folder) { folder = it }
             Do(if (folder.isBlank()) "Take ${chosen.size} out of folders" else "Move ${chosen.size}", doing, tag = "move") {
@@ -437,6 +438,14 @@ private fun OrganiseScreen(model: Model, back: () -> Unit) {
                 chosen = emptySet()
                 model.changed()
             }
+            TextButton({ deleting = true }, enabled = !doing.busy) { Text("Delete ${chosen.size}", color = MaterialTheme.colorScheme.error) }
+        }
+    }
+    if (deleting) AskDelete(chosen.size, { deleting = false }) {
+        doing.run {
+            model.keeper.delete(chosen)
+            chosen = emptySet()
+            model.changed()
         }
     }
 }
@@ -505,6 +514,7 @@ private fun PasswordScreen(title: String, button: String, note: String?, back: (
 @Composable
 private fun ItemScreen(model: Model, id: String, back: () -> Unit, to: (Page) -> Unit) {
     var item by remember { mutableStateOf<Item?>(null) }
+    var deleting by remember { mutableStateOf(false) }
     val doing = doing()
     // Again after an edit or a sync.
     LaunchedEffect(model.rows) { doing.run { item = model.keeper.item(id) } }
@@ -531,8 +541,21 @@ private fun ItemScreen(model: Model, id: String, back: () -> Unit, to: (Page) ->
             val until = DateUtils.formatDateTime(LocalContext.current, old.optLong("replaced") * 1000, DateUtils.FORMAT_SHOW_YEAR)
             Value(model, "Until $until", old.optString("password"), true)
         }
+        Between {
+            TextButton({ to(Page.Edit(id)) }) { Text("Edit") }
+            TextButton({ deleting = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+        }
     }
+    if (deleting) AskDelete(1, { deleting = false }) { doing.run { model.delete(listOf(id)) } }
 }
+
+@Composable
+private fun AskDelete(count: Int, close: () -> Unit, delete: () -> Unit) = AlertDialog(
+    close, title = { Text(if (count == 1) "Delete this item?" else "Delete these $count items?") },
+    text = { Text(if (count == 1) "It goes from all your devices, with any passkeys in it." else "They go from all your devices, with any passkeys in them.") },
+    dismissButton = { TextButton(close) { Text("Cancel") } },
+    confirmButton = { TextButton({ close(); delete() }, Modifier.testTag("really")) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+)
 
 @Composable
 private fun Value(model: Model, name: String, value: String, secret: Boolean = false) {
@@ -643,21 +666,7 @@ private fun EditScreen(model: Model, id: String?, back: () -> Unit) {
         dismissButton = { TextButton({ leaving = false }) { Text("Keep editing") } },
         confirmButton = { TextButton({ leaving = false; back() }) { Text("Discard", color = MaterialTheme.colorScheme.error) } },
     )
-    if (deleting) AlertDialog(
-        { deleting = false }, title = { Text("Delete this item?") },
-        text = { Text("It goes from all your devices, with any passkeys in it.") },
-        dismissButton = { TextButton({ deleting = false }) { Text("Cancel") } },
-        confirmButton = {
-            TextButton({
-                deleting = false
-                doing.run {
-                    model.keeper.delete(id!!)
-                    model.path.clear()
-                    model.changed()
-                }
-            }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-        },
-    )
+    if (deleting) AskDelete(1, { deleting = false }) { doing.run { model.delete(listOf(id!!)) } }
 }
 
 @Composable

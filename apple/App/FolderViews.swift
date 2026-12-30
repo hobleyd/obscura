@@ -103,7 +103,7 @@ struct OrganiseView: View {
             VStack(alignment: .leading) {
                 ProblemRow(problem: problem)
                 if chosen.isEmpty {
-                    Text("Tick what belongs together, then choose its folder.").foregroundStyle(.secondary)
+                    Text("Tick items to move them to a folder, or delete them.").foregroundStyle(.secondary)
                 } else {
                     FolderPicker(folder: $folder)
                     TaskButton(folder.isEmpty ? "Take \(chosen.count) out of folders" : "Move \(chosen.count) to \(folder)", problem: $problem) {
@@ -113,6 +113,10 @@ struct OrganiseView: View {
                         await model.changed()
                     }
                     .buttonStyle(.borderedProminent)
+                    DeleteButton(ids: Array(chosen)) {
+                        chosen = []
+                        try? await load()
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

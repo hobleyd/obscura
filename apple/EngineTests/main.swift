@@ -180,6 +180,11 @@ try await check(app.folders().first == Folder(name: "Work", count: 2), app.item(
 try await app.renameFolder("Work", to: "Shopping")
 try await check(app.list().filter { $0.folder == "Shopping" }.count == 2, app.item(id).password == "hunter2", what: "renamed")
 await app.sync()
+let spare = try await app.save(nil, item("Spare"))
+await app.sync()
+try await app.delete([spare])
+try await check(app.list(search: "spare").isEmpty, app.unsent == 1, what: "deleted")
+await app.sync()
 _ = try await app.save(nil, item("Later"))
 
 // No server.
