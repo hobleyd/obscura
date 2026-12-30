@@ -163,10 +163,15 @@ def flow(browser, server, site):
 
     fill = "(await line('Test site')).querySelector('.fill').click();"
 
+    def badge(page):
+        text = "const ext = globalThis.browser ?? chrome; return await ext.action.getBadgeText({ tabId: args[0] });"
+        return browser.run(popup, text, tab_of(page))
+
     step("fill it where it belongs")
     page = visit(here + "/login")
     shot(popup, "4-home")
     ui(popup, "await says('For localhost');" + fill + "await says('Filled')")
+    until("the toolbar to count its login", lambda: badge(page) == "1")
     assert browser.run(page, values) == ["", "me@example.com", "hunter2-Ünïcode"]
     browser.close(page)
 
@@ -199,7 +204,9 @@ def flow(browser, server, site):
 
     step("offer to add a site it isn't for")
     page = visit(elsewhere + "/login")
-    ui(popup, "await says('Nothing saved for this site');" + fill + "await says(\"isn't saved for the site you're on\"); await says('127.0.0.1')")
+    ui(popup, "await says('Nothing saved for this site')")
+    assert badge(page) == "", badge(page)
+    ui(popup, fill + "await says(\"isn't saved for the site you're on\"); await says('127.0.0.1')")
     shot(popup, "5-offer")
     assert browser.run(page, values) == ["", "", ""]
     ui(popup, "await press('Fill just this once'); await says('Filled')")

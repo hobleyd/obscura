@@ -2,7 +2,7 @@
 // or answers passkey requests. Pages and content scripts are not trusted with
 // anything they don't need; popup.js and prompt.js only draw what this says.
 
-import { commands, keep, lock, need, now, ready, run, started, sync, tick, touch, vault } from "./core.js";
+import { commands, keep, lock, need, now, onVault, ready, run, started, sync, tick, touch, troubled, vault } from "./core.js";
 import { may_use } from "./wasm/obscura.js";
 import { fillCode, fillLogin, survey } from "./fill.js";
 
@@ -65,6 +65,35 @@ async function shortcut(tab) {
   }
   await ext.action.openPopup?.();
 }
+
+// ---- the toolbar icon ----
+
+// On a tab whose site has logins, how many, while unlocked. A sync problem's
+// "!" (set for every tab, in platform.js) wins: a tab's own text would hide it.
+async function badge(tab) {
+  if (tab?.id === undefined) return;
+  await ready();
+  const url = tab.url ?? "";
+  const count = vault && !troubled && /^https?:/.test(url) ? JSON.parse(vault.list(url, "")).filter((row) => row.matches === 2).length : 0;
+  const tabId = tab.id;
+  try {
+    // Back to the "!"'s colour without a count: not every browser can clear it.
+    await ext.action.setBadgeBackgroundColor({ tabId, color: count ? "#1f5c52" : "#b45309" });
+    await ext.action.setBadgeTextColor?.({ tabId, color: "#ffffff" });
+    await ext.action.setBadgeText({ tabId, text: count ? String(Math.min(count, 99)) : null });
+  } catch {} // the tab has closed
+}
+
+const badgeShown = async () => {
+  for (const tab of await ext.tabs.query({ active: true })) await badge(tab);
+};
+
+ext.tabs.onActivated.addListener(({ tabId }) => ext.tabs.get(tabId).then(badge, () => {}));
+ext.tabs.onUpdated.addListener((_, change, tab) => {
+  if (change.url || change.status === "complete") badge(tab);
+});
+onVault(badgeShown);
+started.then(badgeShown);
 
 // ---- passkeys ----
 

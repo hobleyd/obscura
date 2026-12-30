@@ -9,6 +9,11 @@ const FULL_UNLOCK = 14 * 24 * 3600; // then the password again, whatever happens
 const DEFAULTS = { lockAfter: 15 };
 
 export let vault = null; // Obscura, while unlocked
+export let troubled = false; // what the toolbar's "!" says
+const watchers = [];
+/// Calls `f` after the vault changes, locks or unlocks, or `troubled` changes.
+export const onVault = (f) => watchers.push(f);
+const tell = () => watchers.forEach((f) => f());
 let importing = false;
 export const now = () => Math.floor(Date.now() / 1000);
 
@@ -63,9 +68,13 @@ export async function lock() {
   vault = null;
   importing = false;
   await memory.remove(["session", "times", "plan"]);
+  tell();
 }
 
-export const keep = () => disk.set({ profile: vault.profile() });
+export async function keep() {
+  await disk.set({ profile: vault.profile() });
+  tell();
+}
 
 export function need() {
   if (!vault) throw new Error("locked");
@@ -219,7 +228,9 @@ async function syncOnce() {
 async function showStatus() {
   const { status } = await memory.get("status");
   const trouble = status && (!status.online || (status.problem && status.problem !== "conflict"));
-  changed(Boolean(vault && (trouble || newcomers().length)));
+  troubled = Boolean(vault && (trouble || newcomers().length));
+  changed(troubled);
+  tell();
 }
 
 const newcomers = () => (vault ? JSON.parse(vault.new_devices()) : []);
