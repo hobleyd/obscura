@@ -31,13 +31,14 @@ def flow(browser, server):
 
     stored = lambda page: browser.run(page, "return localStorage.getItem('obscura')")
 
-    step("make an account, keeping a copy")
+    step("make an account at the second try, keeping a copy")
     page = browser.open(server.url + "/")
     ui(page, "await says('only as trustworthy as the server')")
     shot(page, "1-welcome")
     kit = ui(page, """await press("I have an invitation"); await button("Create account");
-      type("invite", args[0]); type("password", args[1]); type("again", args[1]); document.querySelector("[name=remember]").click();
-      await press("Create account"); await says("Emergency kit"); return [...document.querySelectorAll("dd .mono")].map((e) => e.innerText);""",
+      type("invite", "wrong"); type("password", args[1]); type("again", args[1]); document.querySelector("[name=remember]").click();
+      await press("Create account"); await says("That invitation isn't valid");
+      type("invite", args[0]); await press("Create account"); await says("Emergency kit"); return [...document.querySelectorAll("dd .mono")].map((e) => e.innerText);""",
              server.command("invite", "Test"), PASSWORD)
     assert kit[0] == server.url, kit
     ui(page, "document.querySelector('input[type=checkbox]').click(); await press('Done'); await says('Your vault is empty')")

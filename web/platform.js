@@ -41,8 +41,12 @@ export function remember(yes) {
   if (yes) worker();
 }
 
+let started = false;
+
 /// So that the page itself opens when the server can't be reached.
 export function worker() {
+  if (started) return; // a policy can only be made once, and a refused form is sent again
+  started = true;
   const policy = globalThis.trustedTypes?.createPolicy("obscura", { createScriptURL: () => "/sw.js" });
   navigator.serviceWorker?.register(policy ? policy.createScriptURL("") : "/sw.js").catch(() => {});
 }
