@@ -7,6 +7,7 @@ struct HomeView: View {
         @Bindable var model = model
         List {
             StatusRow()
+            ForEach(model.newcomers) { NewcomerRow(device: $0) }
             ForEach(model.rows) { row in
                 NavigationLink(value: Page.item(row.id)) { RowLabel(row: row) }
             }
@@ -46,6 +47,11 @@ struct HomeView: View {
                 model.path[model.path.count - 1] = .kit(kit)
             }
             case .kit(let kit): KitView(kit: kit)
+            case .newPassword: NewPasswordView()
+            case .shutOut(let device): ShutOutView(device: device)
+            case .newKit(let kit): NewKitView(kit: kit)
+            case .keysChanged(let newKit): KeysChangedView(newKit: newKit)
+            case .renew: RenewView()
             case .remove: PasswordView(
                 title: "Remove from this device", button: "Remove", role: .destructive,
                 note: "Your account and other devices aren't affected. You'll need your emergency kit to add this device again. Changes that haven't been sent will be lost."
@@ -55,6 +61,34 @@ struct HomeView: View {
             }
             }
         }
+    }
+}
+
+/// Someone with the kit and the master password. Usually the person.
+struct NewcomerRow: View {
+    @Environment(Model.self) private var model
+    var device: Device
+    @State private var problem: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(
+                "\(device.name) signed in to your account on \(Date(timeIntervalSince1970: device.signed_in).formatted()). Was that you?",
+                systemImage: "person.badge.key")
+                .foregroundStyle(.orange)
+                .accessibilityIdentifier("newcomer")
+            ProblemRow(problem: problem)
+            HStack {
+                TaskButton("Yes", problem: $problem) {
+                    try await model.keeper.know(device.id)
+                    await model.reload()
+                }
+                Spacer()
+                Button("No, shut it out", role: .destructive) { model.path.append(.shutOut(device)) }
+            }
+            .buttonStyle(.borderless)
+        }
+        .font(.subheadline)
     }
 }
 
@@ -74,7 +108,14 @@ struct StatusRow: View {
     }
 
     var body: some View {
-        if let words {
+        if model.status.changed {
+            NavigationLink(value: Page.renew) {
+                Label("\(Problem.changed.text) This one has stopped syncing. Tap to continue.", systemImage: "exclamationmark.triangle")
+                    .font(.subheadline)
+                    .foregroundStyle(.orange)
+            }
+            .accessibilityIdentifier("status")
+        } else if let words {
             Label(words, systemImage: model.status.online ? "exclamationmark.triangle" : "wifi.slash")
                 .font(.subheadline)
                 .foregroundStyle(.orange)

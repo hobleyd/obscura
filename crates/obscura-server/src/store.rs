@@ -4,11 +4,12 @@ use anyhow::{Context, bail, ensure};
 use obscura_core::{
     Uuid,
     account::AccountRecord,
-    api::{CommitRequest, Device, NewVault, SealedItem, VaultContents, VaultSummary},
+    api::{CommitRequest, Device, Moved, NewVault, SealedItem, VaultContents, VaultSummary},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     fs::OpenOptions,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
@@ -278,14 +279,44 @@ impl Store {
         .transpose()
     }
 
-    /// Only over the record whose signature approved it.
-    pub fn replace_record(&mut self, old: &AccountRecord, new: &AccountRecord) -> Answer<()> {
+    /// Only over the record whose signature approved it, and with every vault: one
+    /// left out would be under a key that no longer exists.
+    pub fn replace_record(
+        &mut self,
+        old: &AccountRecord,
+        new: &AccountRecord,
+        vaults: &[Moved],
+    ) -> Answer<()> {
         self.write(|tx| {
             let changed = tx.execute(
                 "UPDATE accounts SET record = ? WHERE id = ? AND record = ?",
                 params![to_json(new)?, old.account, to_json(old)?],
             )?;
             if changed == 0 {
+                return Ok(Refused(Refusal::Conflict));
+            }
+            let mut left: HashMap<Uuid, u64> = tx
+                .prepare("SELECT id, version FROM vaults WHERE account = ?")?
+                .query_map([old.account], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            for vault in vaults {
+                let version = left.remove(&vault.id);
+                if version.and_then(|v| v.checked_add(1)) != Some(vault.commit.version) {
+                    return Ok(Refused(Refusal::Conflict));
+                }
+                if vault.wrapped_key.len() > 1024 {
+                    return Ok(Refused(Refusal::Invalid("vault")));
+                }
+                tx.execute(
+                    "UPDATE vaults SET wrapped_key = ? WHERE id = ?",
+                    params![vault.wrapped_key, vault.id],
+                )?;
+                tx.execute("DELETE FROM items WHERE vault = ?", [vault.id])?;
+                if let Refused(why) = apply(tx, vault.id, &vault.commit)? {
+                    return Ok(Refused(why));
+                }
+            }
+            if !left.is_empty() {
                 return Ok(Refused(Refusal::Conflict));
             }
             tx.execute("DELETE FROM sessions WHERE account = ?", [old.account])?;

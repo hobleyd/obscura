@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The extension in a real browser, with a real server and a website.
 
-    scripts/build-extension.sh && cargo build -p obscura-server
+    scripts/build-extension.sh && scripts/build-web.sh && cargo build -p obscura-server
     extension/tests/flow.py firefox|chrome|edge
 
 FIREFOX, CHROME and EDGE name the browsers to run, if not those
@@ -18,7 +18,9 @@ from cryptography.hazmat.primitives.asymmetric import ec
 import drivers
 from drivers import ROOT, free_port, until
 
-PASSWORD = "correct horse battery staple"
+PASSWORD = "lantern gravel mosaic otter"
+NEXT = "velvet quarry thimble oak"
+LEAKED = "correct horse battery staple"  # strong, but famous
 SEED = "JBSWY3DPEHPK3PXP"
 
 LOGIN = "<form onsubmit='return false'><input name=search><input name=email type=email><input name=pw type=password><button>Go</button></form>"
@@ -53,7 +55,7 @@ class Server:
         self.url = f"http://127.0.0.1:{self.port}"
         key = folder / "key"
         key.write_text(secrets.token_hex(32))
-        self.env = dict(os.environ, OBSCURA_ORIGIN=self.url, OBSCURA_KEY_FILE=str(key),
+        self.env = dict(os.environ, OBSCURA_ORIGIN=self.url, OBSCURA_WEB_DIR=str(ROOT / "target/web"), OBSCURA_KEY_FILE=str(key),
                         OBSCURA_DB=str(folder / "o.db"), OBSCURA_LISTEN=f"127.0.0.1:{self.port}")
         self.log = open(folder / "server.log", "a")
         self.process = None
@@ -128,8 +130,9 @@ def flow(browser, server, site):
     shot(popup, "1-welcome")
     fields = """await press("I have an invitation"); await button("Create account");
       type("server", args[0]); type("invite", args[1]); type("password", args[2]); type("again", args[2]); await press("Create account");"""
-    ui(popup, fields + "await says('That invitation')", server.url, "wrong", PASSWORD)
-    ui(popup, "await press('‹ Back')")
+    for bad, why in [("password1234", "too easy to guess"), (LEAKED, "stolen passwords"), (PASSWORD, "That invitation")]:
+        ui(popup, fields + "await says(args[3])", server.url, "wrong", bad, why)
+        ui(popup, "await press('‹ Back')")
     kit = ui(popup, fields + "await says('Emergency kit'); return [...document.querySelectorAll('dd .mono')].map((e) => e.innerText);",
              server.url, server.command("invite", "Test"), PASSWORD)
     assert len(kit) == 3 and kit[0] == server.url, kit
@@ -293,8 +296,57 @@ def flow(browser, server, site):
     ui(popup, """await press("I already use Obscura"); await button("Add this browser");
       type("server", args[0]); type("account", args[1]); type("secret", args[2]); type("password", args[3]);
       await press("Add this browser"); await line("Made offline"); await line("Imported");
-      await press("Settings"); await press("Devices signed in"); await says("(this one)"); await button("Sign out");""", *kit, PASSWORD)
+      await press("Settings"); await press("Devices signed in"); await says("(this one)"); await button("Shut out");""", *kit, PASSWORD)
     shot(popup, "8-devices")
+
+    new_keys(browser, ui, popup, server, kit, shot, step)
+
+
+def new_keys(browser, ui, popup, server, kit, shot, step):
+    """The web app stands in for another device."""
+    def again(page):
+        browser.goto(page, browser.run(page, "return location.href"))
+
+    step("say when another device signs in")
+    other = browser.open(server.url + "/")
+    ui(other, """await press("I already use Obscura"); await button("Sign in"); type("account", args[0]); type("secret", args[1]); type("password", args[2]);
+      document.querySelector("[name=remember]").click(); await press("Sign in"); await line("Made offline");""", kit[1], kit[2], PASSWORD)
+    sync = "const ext = globalThis.browser ?? chrome; await ext.runtime.sendMessage({ command: 'sync' });"
+    browser.run(popup, sync)
+    again(popup)
+    ui(popup, "await says('signed in to your account on')")
+    shot(popup, "9-new-device")
+
+    step("shut it out, with a new kit")
+    ui(popup, """await press("No, shut it out"); await button("Shut it out"); type("password", args[0]); await press("Shut it out"); await says("Your new emergency kit");""", PASSWORD)
+    shot(popup, "10-new-kit")
+    new = ui(popup, """const found = [...document.querySelectorAll("dd .mono")].map((e) => e.innerText);
+      document.querySelector("input[type=checkbox]").click(); await press("Use the new keys"); await says("Everything has new keys"); await press("Done"); await line("Made offline"); return found;""")
+    assert new[:2] == kit[:2] and new[2] != kit[2]
+    # Unlocked, with the old keys, and an unsent change.
+    ui(other, """await press("Add"); await button("Generate"); type("title", "From the other"); await press("Save"); await button("Edit"); await press("‹ Back"); await says("so this one has stopped syncing");""")
+    shot(other, "11-stopped")
+    ui(other, """await press("Continue"); await button("Sign in"); type("password", args[0]); await press("Sign in"); await says("Wrong password");
+      type("password", args[0]); type("secret", args[1]); await press("Sign in"); await line("From the other"); await line("Made offline");""", PASSWORD, new[2])
+    browser.run(popup, sync)
+    again(popup)
+    ui(popup, "await line('From the other'); await says('Was that you?'); await press('Yes'); await wait(() => !document.querySelector('.banner'), 'end to the question')")
+
+    step("change the master password")
+    browser.goto(popup, browser.base + "popup.html?view=password")
+    change = """await button("Change it"); type("password", args[0]); type("next", args[1]); type("again", args[1]); await press("Change it"); await says(args[2]);"""
+    ui(popup, change, "wrong", NEXT, "Wrong password")
+    ui(popup, change, PASSWORD, "password1234", "too easy to guess")
+    ui(popup, change, PASSWORD, LEAKED, "stolen passwords")
+    shot(popup, "12-password")
+    ui(popup, change + "await press('Done'); await line('From the other')", PASSWORD, NEXT, "Everything has new keys")
+
+    step("take the new one on the other device")
+    again(other)
+    ui(other, "await button('Unlock'); type('password', args[0]); await press('Unlock'); await line('From the other');", NEXT)
+    again(other)
+    ui(other, "await button('Unlock'); type('password', args[0]); await press('Unlock'); await says('Wrong password');", PASSWORD)
+    browser.close(other)
 
 
 def passkeys(browser, ui, popup, here, shot, step):

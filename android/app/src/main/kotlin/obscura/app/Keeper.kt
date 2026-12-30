@@ -10,12 +10,15 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import obscura.core.Assertion
+import obscura.core.Failure
 import obscura.core.Join
 import obscura.core.NewCredential
 import obscura.core.PasskeyRequest
 import obscura.core.Vault
+import obscura.core.breachQuery
 import obscura.core.checkId
 import obscura.core.origin
+import obscura.core.sameRecord
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -25,6 +28,8 @@ data class Status(
     val at: Long? = null,
     val problem: String? = null,
     val conflict: Boolean = false,
+    /** The keys were changed on another device: `renew`. */
+    val changed: Boolean = false,
 )
 
 /** The vault on this phone. The app, and what answers other apps, share one:
@@ -41,6 +46,10 @@ class Keeper(context: Context) {
     /** For the vault and its file. Never held while waiting for the server. */
     private val turn = Mutex()
     private val syncing = Mutex()
+
+    /** New keys waiting for their kit to be printed, and the password for them. */
+    private class Planned(val plan: String, val password: String, val secretKey: String)
+    @Volatile private var planned: Planned? = null
 
     val isSetUp get() = file.baseFile.exists()
 
@@ -85,7 +94,8 @@ class Keeper(context: Context) {
     suspend fun create(server: String, invite: String, password: String, device: String): Kit {
         if (isSetUp) throw Problem("This phone is already set up.")
         val at = origin(server)
-        val made = withContext(Dispatchers.Default) { Vault.create(at, invite, password, device) }
+        val breaches = breaches(password)
+        val made = withContext(Dispatchers.Default) { Vault.create(at, invite, password, breaches, device) }
         Server.send("POST", at, "/register", made.register())
         adopt(made)
         return Kit(JSONObject(made.kit()))
@@ -103,10 +113,17 @@ class Keeper(context: Context) {
         adopt(joined)
     }
 
+    /** What's known of a new master password from lists of stolen ones. Rust
+     *  refuses a weak one first, reads the answer, and won't go on without it. */
+    private suspend fun breaches(password: String) =
+        Server.breaches(withContext(Dispatchers.Default) { breachQuery(password) })
+
     private suspend fun token(server: String, answer: String): String =
         JSONObject(Server.send("POST", server, "/sign-in", answer)).optString("token")
 
-    private suspend fun adopt(new: Vault) = work {
+    /** `instead` is what the file must still hold, if this replaces it. */
+    private suspend fun adopt(new: Vault, instead: String? = null) = work {
+        if (instead != null && stored() != instead) throw Problem("The vault changed meanwhile. Try again.")
         keys.secretKey = new.parts().secretKey
         write(new)
         hold(new)
@@ -116,19 +133,114 @@ class Keeper(context: Context) {
 
     // ---- unlocking ----
 
-    suspend fun unlock(password: String) = work { hold(Vault.unlock(stored(), secret(), password)) }
+    suspend fun unlock(password: String) {
+        try {
+            work { hold(Vault.unlock(stored(), secret(), password)) }
+        } catch (wrong: Failure) {
+            // Or right, but changed on another device since this one last looked.
+            val renewed = try { renew(password, patience = 4_000) } catch (_: ServerError) { false }
+            if (!renewed) throw wrong
+        }
+    }
 
     /** False if the password is needed instead. */
     suspend fun unlockQuickly(activity: Activity): Boolean {
         val session = keys.quick(activity) ?: return false
-        work { hold(Vault.resume(stored(), secret(), session)) }
-        return true
+        return work {
+            try {
+                hold(Vault.resume(stored(), secret(), session))
+                true
+            } catch (_: Failure) {
+                keys.forgetQuick() // from before the keys changed
+                false
+            }
+        }
     }
 
     /** So that the next unlock can be quick. Call it once the password was typed. */
     suspend fun keepQuick(activity: Activity) = keys.keepQuick(activity, read { it.session() })
 
-    suspend fun lock() = work { hold(null) }
+    suspend fun lock() = work {
+        planned = null
+        hold(null)
+    }
+
+    // ---- new keys ----
+
+    /** Catches up with keys changed on another device; `secretKey` is empty
+     *  unless there's a new kit. False if they haven't changed. */
+    suspend fun renew(password: String, secretKey: String = "", patience: Int = 15_000): Boolean = syncing.withLock {
+        val (profile, secret) = work { stored() to secret() }
+        val known = JSONObject(profile)
+        val server = known.getString("server")
+        val record = Server.send("GET", server, "/accounts/${checkId(known.getJSONObject("record").getString("account"))}", patience = patience)
+        if (sameRecord(profile, record)) return@withLock false
+        val join = try {
+            withContext(Dispatchers.Default) { Join.renew(profile, secret, record, secretKey, password) }
+        } catch (e: Failure) {
+            throw if (secretKey.isEmpty()) KeysChanged() else e
+        }
+        val challenge = Server.send("POST", server, "/challenge", join.challenge())
+        val token = token(server, join.signIn(challenge))
+        val joined = join.finish(Server.send("GET", server, "/vaults", token = token), token)
+        joined.apply(Server.send("GET", server, "/vaults/${joined.vault()}?since=0", token = token))
+        adopt(joined, instead = profile)
+        true
+    }
+
+    /** Makes new keys: for a new master password, or to shut out other devices.
+     *  With a new secret key nothing changes until `finishKeys`: gives its kit. */
+    suspend fun changeKeys(password: String, next: String?, replace: Boolean): Kit? {
+        checkPassword(password)
+        val wanted = next ?: password
+        val breaches = if (wanted == password) "" else breaches(wanted)
+        val plan = read { it.plan(password, wanted, breaches, replace) }
+        val kit = read { Kit(JSONObject(it.plannedKit(plan))) }
+        planned = Planned(plan, wanted, if (replace) kit.secretKey else "")
+        if (replace) return kit
+        finishKeys()
+        return null
+    }
+
+    suspend fun finishKeys() {
+        val new = planned
+            ?: throw Problem("Obscura locked meanwhile, so nothing was changed. Start again, and throw away the kit you just printed.")
+        val saved = syncing.withLock {
+            for (attempt in 1..6) {
+                syncNow()
+                if (!status.online) throw ServerError(0, "unreachable")
+                if (status.changed) throw KeysChanged()
+                status.problem?.let { throw Problem(it) }
+                val challenge = Server.send("POST", read { Kit(JSONObject(it.kit())).server }, "/challenge", read { it.challenge() })
+                try {
+                    authorised("PUT", "/account", read { it.rotate(new.plan, challenge) })
+                    break
+                } catch (e: ServerError) {
+                    if (e.status != 409 || attempt == 6) throw e // or another device got in first
+                }
+            }
+            planned = null
+            try {
+                change {
+                    it.rotated()
+                    keys.secretKey = it.parts().secretKey
+                }
+                true
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                false
+            }
+        }
+        keys.forgetQuick()
+        // It's done, though, so this phone can come back like any other. If it
+        // locked meanwhile, that's when it's next unlocked.
+        if (vault == null) throw Problem.locked()
+        if (!saved && !renew(new.password, new.secretKey)) throw Problem.locked()
+    }
+
+    /** Devices that have signed in and not been vouched for. */
+    suspend fun newcomers() = read { JSONArray(it.newDevices()).each(::Device) }
+    suspend fun know(device: String) = change { it.knowDevice(device) }
 
     suspend fun unsent() = work { vault?.unsent()?.toInt() ?: 0 }
 
@@ -199,18 +311,26 @@ class Keeper(context: Context) {
         }
         // The session has run out, or this phone was signed out.
         val challenge = Server.send("POST", server, "/challenge", read { it.challenge() })
-        val fresh = token(server, read { it.signIn(challenge) })
+        val fresh = try {
+            token(server, read { it.signIn(challenge) })
+        } catch (e: ServerError) {
+            if (e.code != "sign_in_failed") throw e
+            val account = read { Kit(JSONObject(it.kit())).account }
+            val record = Server.send("GET", server, "/accounts/${checkId(account)}")
+            throw if (read { it.isCurrent(record) }) e else KeysChanged()
+        }
         change { it.setToken(fresh) }
         return Server.send(method, server, path, body, fresh)
     }
 
     suspend fun devices() = JSONArray(authorised("GET", "/devices")).each(::Device)
-    suspend fun signOut(device: String) { authorised("DELETE", "/devices/${checkId(device)}") }
 
     /** One at a time: another caller waits, then goes again in case its change
      *  came too late for the first. */
-    suspend fun sync() = syncing.withLock {
-        if (vault == null) return@withLock
+    suspend fun sync() = syncing.withLock { syncNow() }
+
+    private suspend fun syncNow() {
+        if (vault == null) return
         var next = Status(at = status.at)
         try {
             for (attempt in 1..6) {
@@ -230,9 +350,13 @@ class Keeper(context: Context) {
                 change { it.committed() }
                 break
             }
+            val devices = authorised("GET", "/devices")
+            change { it.sawDevices(devices) }
+        } catch (_: KeysChanged) {
+            next = next.copy(changed = true)
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            if (vault == null) return@withLock
+            if (vault == null) return
             val offline = e is ServerError && e.offline
             next = next.copy(online = !offline, problem = if (offline) null else Problem.words(e))
         }

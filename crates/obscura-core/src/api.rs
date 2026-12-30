@@ -6,7 +6,7 @@
 //! | `POST /challenge` | `ChallengeRequest` | `Challenge` |
 //! | `POST /sign-in` | `SignIn` | `Session` |
 //! | `GET /accounts/{id}` | | `AccountRecord`, to unlock a new device |
-//! | `PUT /account` * | `ReplaceRecord` | 204; every session ends |
+//! | `PUT /account` * | `ReplaceRecord` | 204, or 409 if a vault has moved on; every session ends |
 //! | `GET /devices` * | | `[Device]` |
 //! | `DELETE /devices/{id}` * | | 204; signs that device out |
 //! | `GET /vaults` * | | `[VaultSummary]` |
@@ -18,6 +18,7 @@
 
 use crate::{Error, Result, account::AccountRecord, b64, vault::Commit};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use url::Url;
 use uuid::Uuid;
 
@@ -107,9 +108,36 @@ pub struct Session {
     pub expires: u64,
 }
 
+/// A vault under a new key. `commit` holds every item it has.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Moved {
+    pub id: Uuid,
+    #[serde(with = "b64")]
+    pub wrapped_key: Vec<u8>,
+    pub commit: CommitRequest,
+}
+
+impl Moved {
+    /// What `Account::authorise` signs. The manifests speak for the items.
+    pub fn digest(all: &[Self]) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        for vault in all {
+            hash.update(vault.id);
+            for part in [&vault.wrapped_key, &vault.commit.manifest] {
+                hash.update((part.len() as u64).to_be_bytes());
+                hash.update(part);
+            }
+        }
+        hash.finalize().into()
+    }
+}
+
+/// New keys for everything. The server does all of it or none.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReplaceRecord {
     pub record: AccountRecord,
+    /// Every vault the account has.
+    pub vaults: Vec<Moved>,
     #[serde(with = "b64")]
     pub nonce: Vec<u8>,
     #[serde(with = "b64")]

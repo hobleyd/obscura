@@ -37,8 +37,46 @@ unlock key --wraps--> account key --wraps--> vault key --encrypts--> items and m
 - **Signing in** answers a one-time challenge with an Ed25519 signature. The
   server holds only the public key. The signature covers the address the client
   dialled, the device, the account and the nonce, so it cannot be relayed.
+- **A new master password** must take about 10^13 guesses or more (zxcvbn), have
+  at least 12 characters, and not be in Have I Been Pwned's list of leaked ones.
+  Only the first 5 of the 40 digits of its SHA-1 are sent there, with padding
+  asked for, so that service learns an address and that someone chose a password,
+  not which. If it can't be asked, the password isn't accepted. It is the only
+  outside service the core asks for, and is used only when a password is chosen.
 - **Recovery** is the emergency kit. There is no reset: a server able to restore
   access would be a server able to take it.
+
+### Changing the keys
+
+Changing the master password and shutting out a device are the same operation.
+It makes a new salt, sign-in key, account key and vault key, encrypts every item
+again, and optionally makes a new secret key. An old device's keys then open
+nothing written afterwards, and can't sign in.
+
+- **All or nothing.** The server swaps the account record and every vault in one
+  transaction, and ends all sessions. The current sign-in key signs the new
+  record and a digest of the new vaults, over a fresh challenge, so a stolen
+  session is not enough. A vault left out or out of date refuses the whole change.
+- **A new secret key** means a new emergency kit. It is shown, and the person has
+  to say they've saved it, before anything is sent: the answer could be lost.
+- **The other devices** find that they can't sign in and that the account record
+  has changed, and ask for the master password, and the new secret key if there
+  is one. The new manifest follows the last one the device accepted, so a
+  rollback is still caught. It also carries the old vault keys, sealed under the
+  new one (the last 20), so that changes a device hadn't sent can be brought along.
+- **There is no "sign out" for another device.** One that has the keys could sign
+  straight back in, so only new keys shut it out.
+
+What this can't do: a device that was shut out keeps the copy it had, and so does
+a server that kept old backups. If a stolen device may have been unlocked, change
+the passwords themselves on the sites that matter.
+
+### New devices
+
+After each sync a client fetches the list of signed-in devices and shows any that
+it hasn't seen until the person says it's theirs or shuts it out. The server makes
+this list, so a dishonest one can leave a device out. It can't add a device that
+reads anything.
 
 ## Encryption
 
@@ -64,16 +102,20 @@ Limits:
 - If the manifest is **two or more versions** ahead, the client cannot see the
   links between, so a fork made with another of the person's devices could go
   unnoticed. Every item in it is still genuine.
-- After a **password change**, the server could replay the old account record.
-  Someone holding the old password *and* the secret key could then unlock it.
-  Changing the password does not re-encrypt existing vaults (*planned*: rotate
-  keys when a device is lost).
+- After a **change of keys**, the server could offer a new device the old account
+  record and vault. Someone holding the old password *and* the old secret key
+  could then read the vault as it was. Devices that have seen the new one refuse.
 
 ## Matching sites and apps
 
 - Websites match on the registrable domain, from the public suffix list with
   private suffixes, or on one exact host and port.
-- An https login is never filled on http unless it was saved for http.
+- **The exact address goes first.** If any item is saved for this very host and
+  port, only those belong here; the rest of the site's logins are offered only
+  where there is none. Choosing another one asks first, as below.
+- An https login is never filled on http. One saved for http is filled there only
+  on its exact host and port. Imported http addresses with a public domain name
+  become https; local names and IP addresses stay as they are.
 - Android apps match on package name **and** signing certificate; iOS apps on
   bundle id and team id. If the signer is unknown, the person must confirm.
 - Choosing a login on a site or app it doesn't cover offers to add it. The offer
@@ -89,16 +131,16 @@ extension stands in for the browser's own check, so it must call `check_rp_id`
 with the origin from the browser, never one supplied by the page. Clients must
 verify the person before every use.
 
+A site can fail to save a passkey after it was made, so making another for the
+same account keeps the last three it replaces, marked as older and offered after
+the new one.
+
 ## One-time codes
 
 Keeping TOTP secrets beside passwords means one unlocked vault yields both
 factors. It still protects against leaked, reused or phished passwords, but not
 against someone in the vault. Keep codes for the most important accounts (email,
 and Obscura's own backups) elsewhere, or use a hardware key.
-
-Replacing the account record (a password change) needs a signature from the
-current sign-in key over the new record, not just a session, and ends every
-session.
 
 ## Server
 
@@ -114,7 +156,8 @@ The API is described in `crates/obscura-core/src/api.rs`.
   refuses to start if encryption is missing or the key is wrong.
 - **Strangers** can only register with an invitation, ask for a challenge, sign
   in, or fetch an account record by its random id. Those four are limited to a
-  burst of 30 and then one every two seconds for each address. X-Real-IP is
+  burst of 30 and then one every two seconds for each address, and to requests of
+  16 KiB. X-Real-IP is
   believed only when the server is told it is behind a proxy.
 - **The container** has no shell, and is meant to run unprivileged, read-only and
   without capabilities (`compose.example.yml`).
@@ -146,7 +189,7 @@ around the Rust core built as WebAssembly. `extension/tests/flow.py` checks what
 follows in each browser.
 
 - **Who is trusted.** Only the background script holds keys or talks to the
-  server. It takes commands from the extension's own pages alone; a content
+  server and Have I Been Pwned. It takes commands from the extension's own pages alone; a content
   script can only pass on a passkey request. Nothing is `web_accessible`, the
   content security policy allows no outside code, and no page parses HTML.
 - **No fill button inside web pages**, where a site could disguise or cover it.
@@ -168,6 +211,8 @@ follows in each browser.
   locks after 15 minutes unused (configurable), when the screen locks, when the
   browser closes, and 14 days after the password was last typed. The times are
   also checked on use, since timers don't run while a computer sleeps.
+- **A change of keys** waiting for its kit to be printed is in `storage.session`
+  too, until it's used or the extension locks.
 - **On disk** is the sealed vault, the server address, the session token and the
   secret key. The secret key isn't encrypted, as there's nothing to encrypt it
   with: someone who copies the browser profile still has to guess the master
@@ -249,8 +294,9 @@ have this problem. Use it when they can't be used, and turn it off by setting
 what follows.
 
 - It is the extension's own screens and vault code, without filling or passkeys.
-- It talks only to the server it came from. The content security policy allows
-  the server's own files only, no framing and no HTML made from strings. That
+- It talks to the server it came from, and to Have I Been Pwned when a master
+  password is chosen. The content security policy allows
+  the server's own files and the check of new master passwords, no framing and no HTML made from strings. That
   limits mistakes in the app; it does nothing against a dishonest server.
 - The unlocked keys are held only by the open page: reloading, closing or
   leaving it unused for 15 minutes (configurable) locks it.

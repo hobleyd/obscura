@@ -68,6 +68,9 @@ struct UnlockView: View {
     var opened: () async -> Void
     @State private var password = ""
     @State private var problem: String?
+    /// The keys were changed on another device, and the password isn't enough.
+    @State private var needsKit = false
+    @State private var secret = ""
     @State private var asked = false
     /// A second request would get in the way of the first.
     @State private var asking = false
@@ -80,9 +83,23 @@ struct UnlockView: View {
                     .textContentType(.password)
                     .submitLabel(.go)
                     .accessibilityIdentifier("master")
+                if needsKit {
+                    TextField("Secret key, from the new emergency kit", text: $secret)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.characters)
+                }
                 TaskButton("Unlock", problem: $problem) {
-                    try await keeper.unlock(password: password)
-                    password = ""
+                    do {
+                        if needsKit, !secret.isEmpty {
+                            _ = try await keeper.renew(password: password, secretKey: secret)
+                        } else {
+                            try await keeper.unlock(password: password)
+                        }
+                    } catch Problem.changed {
+                        needsKit = true
+                        throw Problem.changed
+                    }
+                    (password, secret, needsKit) = ("", "", false)
                     await opened()
                 }
                 .disabled(password.isEmpty)

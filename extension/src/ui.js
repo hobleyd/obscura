@@ -10,6 +10,7 @@ const MESSAGES = {
   sign_in_failed: "The server refused the sign-in.",
   slow_down: "Too many tries. Wait a minute and try again.",
   locked: "Obscura is locked.",
+  account_changed: "Your master password or emergency kit was changed on another device.",
   "could not decrypt: wrong key, or the data was altered": "Wrong password.",
 };
 

@@ -8,9 +8,10 @@ use axum::{
 };
 use std::{collections::HashMap, path::Path};
 
-/// Its own files only, and no HTML from strings (`popup.js` never makes any).
+/// Its own files only, and no HTML from strings (`popup.js` never makes any). The
+/// other address is for checking a new master password (`obscura_core::strength`).
 const POLICY: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; \
-    connect-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'none'; frame-ancestors 'none'; \
+    connect-src 'self' https://api.pwnedpasswords.com; worker-src 'self'; manifest-src 'self'; form-action 'none'; frame-ancestors 'none'; \
     base-uri 'none'; require-trusted-types-for 'script'; trusted-types obscura";
 
 const HEADERS: [(HeaderName, HeaderValue); 4] = [

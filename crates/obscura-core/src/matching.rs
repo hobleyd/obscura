@@ -59,7 +59,10 @@ pub enum Match {
     No,
     /// Names agree, but the app's signer isn't recorded or can't be checked.
     NeedsConfirmation,
-    Yes,
+    /// Another address of the same site: right only if nothing is `Exact`.
+    Site,
+    /// This very address or app.
+    Exact,
 }
 
 /// "Add this site to the record?"
@@ -163,6 +166,21 @@ impl Association {
         }
     }
 
+    /// Imported from a manager that thought nothing of http: https from now on, if
+    /// the address is on the internet. True if that changed it. What's on a home
+    /// network may have nothing but http.
+    pub fn secure(&mut self) -> bool {
+        match self {
+            Self::Website { host, insecure, .. }
+                if *insecure && psl::suffix(host.as_bytes()).is_some_and(|s| s.is_known()) =>
+            {
+                *insecure = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The host, bundle id or package.
     pub fn name(&self) -> &str {
         match self {
@@ -189,18 +207,23 @@ impl Association {
         match (self, target) {
             (Self::Website { host, port, scope, insecure }, Target::Web(url)) => {
                 let there = host_of(url);
-                let same = match (scope, registrable(host), registrable(&there)) {
-                    (Scope::Site, Some(a), Some(b)) => a == b,
-                    _ => *host == there && *port == url.port(),
-                };
-                if same && (url.scheme() == "https" || *insecure) { Match::Yes } else { Match::No }
+                let https = url.scheme() == "https";
+                if *host == there && *port == url.port() {
+                    return if https || *insecure { Match::Exact } else { Match::No };
+                }
+                // http can be faked by anyone on the network, for names that
+                // don't even exist, so it's never more than one address.
+                match (scope, registrable(host), registrable(&there)) {
+                    (Scope::Site, Some(a), Some(b)) if https && a == b => Match::Site,
+                    _ => Match::No,
+                }
             }
             (Self::IosApp { bundle_id, team_id }, Target::Ios { bundle_id: b, team_id: t }) => {
                 if bundle_id != b {
                     return Match::No;
                 }
                 match (team_id, t) {
-                    (Some(x), Some(y)) if x == y => Match::Yes,
+                    (Some(x), Some(y)) if x == y => Match::Exact,
                     (Some(_), Some(_)) => Match::No,
                     _ => Match::NeedsConfirmation,
                 }
@@ -211,7 +234,7 @@ impl Association {
                 } else if certificates.is_empty() || c.is_empty() {
                     Match::NeedsConfirmation
                 } else if c.iter().any(|c| certificates.iter().any(|k| k.eq_ignore_ascii_case(c))) {
-                    Match::Yes
+                    Match::Exact
                 } else {
                     Match::No
                 }
@@ -226,12 +249,8 @@ impl Item {
         self.associations.iter().map(|a| a.matches(target)).max().unwrap_or(Match::No)
     }
 
-    /// What to offer when this record was picked for a target it doesn't cover.
-    /// None if it already does.
-    pub fn propose(&self, target: &Target) -> Option<Proposal> {
-        if self.matches(target) == Match::Yes {
-            return None;
-        }
+    /// What to offer when this record was picked for a target it isn't for.
+    pub fn propose(&self, target: &Target) -> Proposal {
         let mut warnings = Vec::new();
         let display = match target {
             Target::Web(url) => {
@@ -280,7 +299,7 @@ impl Item {
             warnings.push(Warning::DifferentSigner);
         }
         // Only the host that was seen: covering the whole site is a choice to make.
-        Some(Proposal { association: Association::from_target(target, Scope::Host), display, warnings })
+        Proposal { association: Association::from_target(target, Scope::Host), display, warnings }
     }
 
     /// Applies an accepted proposal. An app whose signer was missing is
@@ -369,34 +388,60 @@ mod tests {
 
     #[test]
     fn websites() {
-        use Match::{No, Yes};
+        use Match::{Exact, No, Site};
         for (saved, url, want) in [
-            ("example.com", "https://login.example.com/x", Yes),
-            ("https://www.example.com.au", "https://example.com.au", Yes),
+            ("example.com", "https://login.example.com/x", Site),
+            ("https://www.example.com.au", "https://example.com.au", Site),
             ("example.com", "https://example.com.evil.net", No),
             ("example.com", "https://notexample.com", No),
             ("example.com", "https://example.com@evil.net/", No),
             ("example.com", "http://example.com", No),
-            ("http://example.com", "https://example.com", Yes),
-            ("http://example.com", "http://example.com", Yes),
+            ("http://example.com", "https://example.com", Exact),
+            ("http://example.com", "http://example.com", Exact),
+            // Anyone on the network could invent these.
+            ("http://example.com", "http://login.example.com", No),
+            ("http://example.com", "http://example.com:81", No),
+            ("http://example.com", "https://login.example.com", Site),
+            ("https://nas.example.com:5001", "https://nas.example.com:5001", Exact),
+            ("https://nas.example.com:5001", "https://nas.example.com", Site),
             // Shared suffixes: neighbours are strangers.
             ("a.com.au", "https://b.com.au", No),
             ("me.github.io", "https://you.github.io", No),
             // No registrable domain: exact host and port.
-            ("http://192.168.1.10:8080", "http://192.168.1.10:8080/a", Yes),
+            ("http://192.168.1.10:8080", "http://192.168.1.10:8080/a", Exact),
             ("http://192.168.1.10:8080", "http://192.168.1.10:9090", No),
             ("http://192.168.1.10", "http://192.168.1.11", No),
-            ("http://localhost:3000", "http://localhost:3000", Yes),
-            ("EXAMPLE.com.", "https://example.com", Yes),
+            ("http://localhost:3000", "http://localhost:3000", Exact),
+            ("EXAMPLE.com.", "https://example.com", Exact),
         ] {
             assert_eq!(site(saved).matches(&web(url)), want, "{saved} at {url}");
         }
         let host = Association::website("a.example.com", Scope::Host).unwrap();
-        assert_eq!(host.matches(&web("https://a.example.com")), Yes);
+        assert_eq!(host.matches(&web("https://a.example.com")), Exact);
         assert_eq!(host.matches(&web("https://b.example.com")), No);
         assert_eq!(host.matches(&web("https://a.example.com:8443")), No);
         assert!(Target::web("javascript:alert(1)").is_err());
         assert!(Target::web("file:///etc/passwd").is_err());
+    }
+
+    #[test]
+    fn imported_http_becomes_https_except_at_home() {
+        for (address, changes) in [
+            ("http://bank.com", true),
+            ("https://bank.com", false),
+            ("http://192.168.1.10", false),
+            ("http://nas.lan", false),
+            ("http://localhost:3000", false),
+        ] {
+            let mut a = site(address);
+            assert_eq!(a.secure(), changes, "{address}");
+            let http = web(&address.replace("https", "http"));
+            assert_eq!(
+                a.matches(&http) == Match::Exact,
+                !changes && address.starts_with("http:"),
+                "{address}"
+            );
+        }
     }
 
     #[test]
@@ -406,12 +451,12 @@ mod tests {
             certificates: certs.iter().map(|c| c.to_string()).collect(),
         };
         let saved = Association::from_target(&android(&["AB"]), Scope::Host);
-        assert_eq!(saved.matches(&android(&["ab"])), Match::Yes);
+        assert_eq!(saved.matches(&android(&["ab"])), Match::Exact);
         assert_eq!(saved.matches(&android(&["cd"])), Match::No);
         assert_eq!(saved.matches(&android(&[])), Match::NeedsConfirmation);
 
         let saved = Association::from_target(&Target::ios("ABCDE12345.com.bank"), Scope::Host);
-        assert_eq!(saved.matches(&Target::ios("ABCDE12345.com.bank")), Match::Yes);
+        assert_eq!(saved.matches(&Target::ios("ABCDE12345.com.bank")), Match::Exact);
         assert_eq!(saved.matches(&Target::ios("ZZZZZ12345.com.bank")), Match::No);
         assert_eq!(saved.matches(&Target::ios("com.bank")), Match::NeedsConfirmation);
         assert_eq!(saved.matches(&web("https://bank.com")), Match::No);
@@ -420,21 +465,19 @@ mod tests {
     #[test]
     fn offers_to_add_what_is_missing() {
         let mut item = Item { associations: vec![site("example.com")], ..Item::default() };
-        assert_eq!(item.propose(&web("https://www.example.com")), None);
-
-        let p = item.propose(&web("https://unrelated.org/login")).unwrap();
+        let p = item.propose(&web("https://unrelated.org/login"));
         assert_eq!((p.display.as_str(), p.warnings.len()), ("unrelated.org", 0));
         item.accept(p, 9);
         assert_eq!(item.modified, 9);
-        assert_eq!(item.matches(&web("https://unrelated.org")), Match::Yes);
+        assert_eq!(item.matches(&web("https://unrelated.org")), Match::Exact);
         assert_eq!(item.matches(&web("https://other.unrelated.org")), Match::No);
 
         // An imported app gains its signer rather than a second entry.
         item.associations = vec![Association::AndroidApp { package: "com.x".into(), certificates: vec![] }];
         let target = Target::Android { package: "com.x".into(), certificates: vec!["ab".into()] };
-        let p = item.propose(&target).unwrap();
+        let p = item.propose(&target);
         item.accept(p, 10);
-        assert_eq!((item.associations.len(), item.matches(&target)), (1, Match::Yes));
+        assert_eq!((item.associations.len(), item.matches(&target)), (1, Match::Exact));
     }
 
     #[test]
@@ -448,11 +491,11 @@ mod tests {
         for (real, fake) in pairs {
             let mut item =
                 Item { associations: vec![Association::from_target(&real, Scope::Host)], ..Item::default() };
-            let p = item.propose(&fake).unwrap();
+            let p = item.propose(&fake);
             assert_eq!(p.warnings, [Warning::DifferentSigner]);
             // Even if accepted, the genuine app's entry is untouched.
             item.accept(p, 1);
-            assert_eq!((item.associations.len(), item.matches(&real)), (2, Match::Yes));
+            assert_eq!((item.associations.len(), item.matches(&real)), (2, Match::Exact));
         }
     }
 
@@ -460,7 +503,7 @@ mod tests {
     fn warns_about_lookalikes() {
         let item = Item { associations: vec![site("paypal.com")], ..Item::default() };
         let looks = |url: &str| {
-            let p = item.propose(&web(url)).unwrap();
+            let p = item.propose(&web(url));
             p.warnings.contains(&Warning::LooksLike("paypal.com".into()))
         };
         for bad in [
@@ -474,7 +517,7 @@ mod tests {
             assert!(looks(bad), "{bad}");
         }
         assert!(!looks("https://example.org"));
-        let p = item.propose(&web("http://p\u{430}ypal.com")).unwrap();
+        let p = item.propose(&web("http://p\u{430}ypal.com"));
         assert!(p.display.starts_with("xn--"));
         assert!(p.warnings.contains(&Warning::Insecure) && p.warnings.contains(&Warning::Internationalised));
     }

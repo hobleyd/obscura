@@ -8,7 +8,7 @@ import org.json.JSONException
 import org.json.JSONObject
 
 /** What to show the person. Never holds a secret. */
-class Problem(override val message: String) : Exception(message) {
+open class Problem(override val message: String) : Exception(message) {
     companion object {
         fun locked() = Problem("Obscura is locked.")
 
@@ -26,6 +26,8 @@ class Problem(override val message: String) : Exception(message) {
         }
     }
 }
+
+class KeysChanged : Problem("Your master password or emergency kit was changed on another device.")
 
 fun <T> JSONArray.each(read: (JSONObject) -> T): List<T> = List(length()) { read(getJSONObject(it)) }
 
@@ -67,7 +69,7 @@ fun describe(place: JSONObject): Pair<String, String> = when (place.optString("t
         val port = if (place.isNull("port")) "" else ":${place.getInt("port")}"
         val scheme = if (place.optBoolean("insecure")) "http://" else ""
         val exact = place.optString("scope") == "host"
-        scheme + place.optString("host") + port to if (exact) "This address only" else "And its subdomains"
+        scheme + place.optString("host") + port to if (exact) "This address only" else "And the rest of its site"
     }
     "ios_app" -> place.optString("bundle_id") to "iPhone app"
     "android_app" -> place.optString("package") to "Android app"
@@ -132,9 +134,9 @@ class Proposal(j: JSONObject) {
     }
 }
 
-data class Device(val id: String, val name: String, val seen: Long, val current: Boolean) {
+data class Device(val id: String, val name: String, val signedIn: Long, val seen: Long, val current: Boolean) {
     constructor(j: JSONObject) :
-        this(j.getString("id"), j.getString("name"), j.getLong("last_seen"), j.getBoolean("current"))
+        this(j.getString("id"), j.getString("name"), j.getLong("signed_in"), j.getLong("last_seen"), j.getBoolean("current"))
 }
 
 class Preview(j: JSONObject) {

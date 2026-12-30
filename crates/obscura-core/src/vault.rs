@@ -7,7 +7,12 @@
 //! server therefore cannot swap, drop or roll back single items at all, nor
 //! roll back the whole vault for a device that has seen it before.
 
-use crate::{Error, Result, envelope, item::Item, secret::Key};
+use crate::{
+    Error, Result, envelope,
+    item::Item,
+    secret::{Key, SecretString},
+};
+use data_encoding::BASE64;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -32,7 +37,14 @@ pub struct Manifest {
     /// Hash of the sealed manifest before this one.
     pub previous: Option<Hash>,
     pub items: BTreeMap<Uuid, Entry>,
+    /// The keys this vault had before, newest first. A device that missed the
+    /// change needs them for its own copy and unsent changes; whoever can read
+    /// this could read what they opened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retired: Vec<SecretString>,
 }
+
+const RETIRED: usize = 20;
 
 /// The newest manifest a device has accepted. Kept with its local cache.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,11 +93,43 @@ impl Vault {
     }
 
     pub fn commit(&self, base: Option<&Checkpoint>, changes: &[Change<'_>]) -> Result<Commit> {
-        let mut manifest = Manifest {
+        let manifest = Manifest {
             version: base.map_or(1, |b| b.manifest.version + 1),
             previous: base.map(|b| b.hash),
             items: base.map(|b| b.manifest.items.clone()).unwrap_or_default(),
+            retired: base.map(|b| b.manifest.retired.clone()).unwrap_or_default(),
         };
+        self.build(manifest, changes)
+    }
+
+    /// The same vault under `new`'s key. `items` is all of them, sealed again.
+    pub fn move_to(&self, new: &Vault, base: &Checkpoint, items: &[Change<'_>]) -> Result<Commit> {
+        let mut retired = vec![SecretString::new(BASE64.encode(self.key.as_bytes()))];
+        retired.extend(base.manifest.retired.iter().take(RETIRED - 1).cloned());
+        let manifest = Manifest {
+            version: base.manifest.version + 1,
+            previous: Some(base.hash),
+            items: BTreeMap::new(),
+            retired,
+        };
+        new.build(manifest, items)
+    }
+
+    /// The vault as it was when `sealed` was its manifest, under whichever key it
+    /// had then. None if this isn't what became of it.
+    pub fn before(&self, now: &Checkpoint, version: u64, sealed: &[u8]) -> Option<(Vault, Checkpoint)> {
+        let retired = now.manifest.retired.iter().filter_map(|k| {
+            let bytes = Zeroizing::new(BASE64.decode(k.expose().as_bytes()).ok()?);
+            Key::from_slice(&bytes).ok()
+        });
+        std::iter::once(self.key.clone()).chain(retired).find_map(|key| {
+            let vault = Vault::new(self.id, key);
+            let then = vault.accept(None, version, sealed).ok()?;
+            Some((vault, then))
+        })
+    }
+
+    fn build(&self, mut manifest: Manifest, changes: &[Change<'_>]) -> Result<Commit> {
         let mut items = Vec::new();
         let mut deleted = Vec::new();
         for change in changes {
@@ -110,7 +154,7 @@ impl Vault {
                 }
             }
         }
-        let json = serde_json::to_vec(&manifest).map_err(|_| Error::Invalid("manifest"))?;
+        let json = Zeroizing::new(serde_json::to_vec(&manifest).map_err(|_| Error::Invalid("manifest"))?);
         let sealed = envelope::seal(
             &self.key,
             MANIFEST,
@@ -208,6 +252,26 @@ mod tests {
         assert_eq!(v.accept(seen, 3, &after_fork.manifest), Err(Error::Rollback));
         assert_eq!(v.accept(seen, 3, &one.manifest), Err(Error::Decrypt));
         assert_eq!(vault().accept(None, 1, &one.manifest), Err(Error::Decrypt));
+    }
+
+    #[test]
+    fn a_vault_can_change_its_key_and_still_be_followed() {
+        let (old, new, a) = (vault(), Key::generate(), Uuid::new_v4());
+        let new = Vault::new(old.id, new);
+        let one = old.commit(None, &[Change::Put(a, &item("1"))]).unwrap();
+        let two = old.move_to(&new, &one.checkpoint, &[Change::Put(a, &item("1"))]).unwrap();
+        // The old key opens nothing written since.
+        assert_eq!(old.accept(Some(&one.checkpoint), 2, &two.manifest), Err(Error::Decrypt));
+        assert_eq!(old.open_item(&two.checkpoint, a, &two.items[0].1), Err(Error::Decrypt));
+        // The new one follows on from what was there, and refuses to go back.
+        let at = new.accept(Some(&one.checkpoint), 2, &two.manifest).unwrap();
+        assert_eq!(new.open_item(&at, a, &two.items[0].1).unwrap(), item("1"));
+        let three = new.commit(Some(&at), &[]).unwrap();
+        let (was, then) = new.before(&three.checkpoint, 1, &one.manifest).unwrap();
+        assert_eq!((then, was.key.as_bytes()), (one.checkpoint, old.key.as_bytes()));
+        assert!(new.before(&three.checkpoint, 2, &two.manifest).is_some());
+        assert!(new.before(&three.checkpoint, 1, &vault().commit(None, &[]).unwrap().manifest).is_none());
+        assert!(!format!("{:?}", three.checkpoint).contains(at.manifest.retired[0].expose()));
     }
 
     #[test]

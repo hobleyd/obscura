@@ -104,6 +104,12 @@ pub(crate) fn decode(text: &str) -> Result<Vec<u8>> {
     BASE64URL_NOPAD.decode(text.as_bytes()).map_err(|_| Error::Invalid("passkey request"))
 }
 
+const REPLACED_KEPT: usize = 3;
+
+pub(crate) fn titled(title: &str, replaced: bool) -> String {
+    if replaced { format!("{title} (older passkey)") } else { title.into() }
+}
+
 fn page(origin: &str, rp_id: &str) -> Result<Url> {
     let url = Url::parse(origin).map_err(|_| Error::RelyingParty)?;
     check_rp_id(&url, rp_id)?;
@@ -123,16 +129,18 @@ impl Client {
         for (id, item) in self.all() {
             for p in &item.passkeys {
                 if p.rp_id == rp_id && (allowed.is_empty() || allowed.contains(&p.credential_id)) {
-                    found.push(Choice {
+                    let choice = Choice {
                         item: id,
-                        title: item.title.clone(),
+                        title: titled(&item.title, p.replaced.is_some()),
                         credential_id: p.credential_id.clone(),
                         user_name: p.user_name.clone(),
-                    });
+                    };
+                    found.push((p.replaced.is_some(), choice));
                 }
             }
         }
-        found
+        found.sort_by_key(|(replaced, _)| *replaced);
+        found.into_iter().map(|(_, choice)| choice).collect()
     }
 
     /// Makes a passkey and saves it, in `into` or a new item.
@@ -177,7 +185,15 @@ impl Client {
             },
         };
         // A site replaces a person's passkey by making another for the same user.
-        item.passkeys.retain(|p| p.rp_id != made.passkey.rp_id || p.user_handle != made.passkey.user_handle);
+        // It may yet fail to save it, so the last few stay, behind the new one.
+        let same = |p: &Passkey| p.rp_id == made.passkey.rp_id && p.user_handle == made.passkey.user_handle;
+        for p in item.passkeys.iter_mut().filter(|p| same(p)) {
+            p.replaced.get_or_insert(now);
+        }
+        while item.passkeys.iter().filter(|p| same(p)).count() > REPLACED_KEPT {
+            let oldest = item.passkeys.iter().position(same).expect("there is more than one");
+            item.passkeys.remove(oldest);
+        }
         let id = made.passkey.credential_id.clone();
         item.passkeys.push(made.passkey);
         self.save(into, item, now)?;
@@ -247,11 +263,10 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use obscura_core::secret::SecretString;
 
     #[test]
     fn only_the_site_a_passkey_is_for_can_use_it() {
-        let (mut c, _) = Client::create("https://v.example", "x", &SecretString::new("m"), "d").unwrap();
+        let (mut c, _) = crate::tests::created("https://v.example", "lantern gravel mosaic otter");
         let request = NewPasskey {
             rp_id: "example.com".into(),
             rp_name: "Example".into(),
@@ -282,9 +297,16 @@ mod tests {
         }
         assert!(c.passkeys("https://evil.net", "example.com", &[]).is_err());
 
-        // Made again for the same user, it replaces the first, in the same item.
+        // Made again for the same user, it goes before the first, which still works.
         assert_eq!(c.passkey_homes(at).unwrap().len(), 1);
-        c.create_passkey(at, &request, Some(item), false, 2).unwrap();
-        assert_eq!(c.passkeys(at, "example.com", &[]).unwrap().len(), 1);
+        let second = c.create_passkey(at, &request, Some(item), false, 2).unwrap();
+        let found = c.passkeys(at, "example.com", &[]).unwrap();
+        assert_eq!((found.len(), &found[0].credential_id), (2, &second.credential_id));
+        assert_eq!((found[1].title.as_str(), &found[1].credential_id), ("Example (older passkey)", id));
+        assert!(c.use_passkey(at, "example.com", "YQ", item, id, true).is_ok());
+        for n in 3..9 {
+            c.create_passkey(at, &request, Some(item), false, n).unwrap();
+        }
+        assert_eq!(c.passkeys(at, "example.com", &[]).unwrap().len(), 1 + REPLACED_KEPT);
     }
 }

@@ -21,7 +21,8 @@ IMAGE = os.environ.get("IMAGE", "system-images;android-36;google_apis_playstore;
 GRAPHICS = os.environ.get("GRAPHICS", "-gpu swiftshader_indirect").split()
 OUT = ROOT / "target/android-test"
 APP = "au.com.sharpblue.obscura.debug"
-MASTER = "correct horse battery staple"
+MASTER = "lantern gravel mosaic otter"
+NEXT = "velvet quarry thimble oak"
 PIN = "2580"
 SERIAL = "emulator-5590"
 # By its icon: Android's words for it vary. It keeps itself out of pictures.
@@ -412,6 +413,37 @@ def seen(env):
     picture("home again")
 
 
+@step("change the master password")
+def change(env):
+    tap("Settings")
+    tap_below("Change the master password")
+    # Strong, but famous.
+    for bad, why in [("correct horse battery staple", ".*stolen passwords.*"), (NEXT, None)]:
+        type_in("Now", MASTER)
+        type_in("Next", bad)
+        type_in("Again", bad)
+        tap_below("Change it")
+        if why:
+            wait(re.compile(why), 30)
+            picture("breached")
+            for field in ("Now", "Next", "Again"):
+                tap_below(field)
+                shell("input keycombination CTRL_LEFT A; input keyevent DEL")
+                shell("input keyevent BACK")
+                time.sleep(0.5)
+    through([], "Everything has new keys.", 40)
+    picture("changed")
+    tap("Back")
+    wait("Test site")
+    shell("input keyevent HOME")
+    time.sleep(7)
+    shell(f"am start -W -n {APP}/obscura.app.MainActivity")
+    # The finger opens the new keys.
+    wait(PROMPT)
+    through([], "Test site")
+    assert not find("status"), "not synced"
+
+
 @step("start the release build, engine and all")
 def release(env):
     """It's shrunk, which can lose what Rust looks for by name. It won't talk to a
@@ -429,7 +461,7 @@ def release(env):
     assert "reach" in said, said
 
 
-STEPS = [create, add, lock, choose, passkey, switch, fill, seen, release]
+STEPS = [create, add, lock, choose, passkey, switch, fill, seen, change, release]
 
 
 def main():

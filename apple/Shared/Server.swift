@@ -45,12 +45,25 @@ enum Server {
         return URLSession(configuration: c, delegate: NoRedirects(), delegateQueue: nil)
     }()
 
+    /// Have I Been Pwned's list for 5 of the 40 digits of a password's hash.
+    /// Empty if it can't be had, which Rust takes for a refusal.
+    static func breaches(_ prefix: String) async -> String {
+        guard let url = URL(string: "https://api.pwnedpasswords.com/range/\(prefix)") else { return "" }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.setValue("true", forHTTPHeaderField: "Add-Padding")
+        guard let (data, answer) = try? await session.data(for: request), (answer as? HTTPURLResponse)?.statusCode == 200
+        else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
     static func send(
-        _ method: String, _ server: String, _ path: String, body: String? = nil, token: String? = nil
+        _ method: String, _ server: String, _ path: String, body: String? = nil, token: String? = nil,
+        patience: Double = 15
     ) async throws -> String {
         guard let url = URL(string: "\(server)/api/v1\(path)") else { throw Problem("Invalid server address.") }
         var request = URLRequest(url: url)
         request.httpMethod = method
+        request.timeoutInterval = patience
         if let body {
             request.httpBody = Data(body.utf8)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")

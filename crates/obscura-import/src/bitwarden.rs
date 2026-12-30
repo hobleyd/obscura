@@ -220,7 +220,10 @@ fn association(address: &str, mode: Option<u32>) -> Result<Associated, &'static 
         Some(5) => return Err("was set never to match"),
         Some(_) => return Err("unknown kind of match"),
     };
-    Association::website(address, scope).map(|a| (a, note)).map_err(|_| "not a web address")
+    let mut place = Association::website(address, scope).map_err(|_| "not a web address")?;
+    let secured =
+        place.secure().then_some("was saved for http; now filled only on https, which others can't fake");
+    Ok((place, secured.or(note)))
 }
 
 fn passkey(key: &Fido2) -> Option<Passkey> {
@@ -354,7 +357,7 @@ mod tests {
         assert_eq!(i.password_history[0].replaced, 1577836800);
         assert_eq!(i.passkeys[0].credential_id, "ABEiM0RVZneImaq7zN3u_w");
         assert!(i.passkeys[0].sign(&[0; 32], true).is_ok());
-        assert_eq!(i.matches(&Target::web("https://example.com").unwrap()), Match::Yes);
+        assert_eq!(i.matches(&Target::web("https://example.com").unwrap()), Match::Site);
         assert_eq!(i.matches(&Target::web("https://c.example.org").unwrap()), Match::No);
         assert_eq!(i.matches(&Target::ios("ABCDE12345.com.example")), Match::NeedsConfirmation);
         assert_eq!(items[1].fields[0].value.expose(), "steam://ABC");
@@ -406,5 +409,19 @@ mod tests {
             assert_eq!(read(file.as_bytes(), Some("no")).unwrap_err(), Error::Decrypt);
             assert_eq!(read(file.as_bytes(), None).unwrap_err(), Error::PasswordNeeded);
         }
+    }
+
+    #[test]
+    fn old_http_logins_are_for_https_from_now_on() {
+        let file =
+            br#"{"encrypted":false,"items":[{"type":1,"name":"Bank","login":{"username":"u","password":"p",
+            "uris":[{"uri":"http://bank.example.com/login"},{"uri":"http://192.168.1.10:8080"}]}}]}"#;
+        let (items, notices) = read(file, None).unwrap();
+        let at = |url: &str| items[0].matches(&Target::web(url).unwrap());
+        assert_eq!((at("http://bank.example.com"), at("http://x.example.com")), (Match::No, Match::No));
+        assert_eq!(at("https://bank.example.com"), Match::Exact);
+        assert_eq!(at("http://192.168.1.10:8080"), Match::Exact);
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].message.contains("https"));
     }
 }

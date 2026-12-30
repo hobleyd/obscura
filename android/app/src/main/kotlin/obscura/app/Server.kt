@@ -30,8 +30,8 @@ object Server {
     /** A dishonest server could otherwise fill the memory. */
     private const val MOST = 64 shl 20
 
-    suspend fun send(method: String, server: String, path: String, body: String? = null, token: String? = null) =
-        request(method, "$server/api/v1$path", MOST, body, token)
+    suspend fun send(method: String, server: String, path: String, body: String? = null, token: String? = null, patience: Int = 15_000) =
+        request(method, "$server/api/v1$path", MOST, body, token, patience)
 
     /** What a site says about which apps may use its passkeys. */
     suspend fun links(site: String): String? = try {
@@ -40,8 +40,17 @@ object Server {
         null
     }
 
+    /** Have I Been Pwned's list for 5 of the 40 digits of a password's hash.
+     *  Empty if it can't be had, which Rust takes for a refusal. */
+    suspend fun breaches(prefix: String): String = try {
+        request("GET", "https://api.pwnedpasswords.com/range/$prefix", 1 shl 20, padded = true)
+    } catch (_: ServerError) {
+        ""
+    }
+
     private suspend fun request(
         method: String, address: String, most: Int, body: String? = null, token: String? = null,
+        patience: Int = 15_000, padded: Boolean = false,
     ): String = runInterruptible(Dispatchers.IO) {
         val link = URI(address).toURL().openConnection() as HttpURLConnection
         try {
@@ -49,8 +58,9 @@ object Server {
             // Following a redirect could hand the session to another address.
             link.instanceFollowRedirects = false
             link.useCaches = false
-            link.connectTimeout = 10_000
-            link.readTimeout = 15_000
+            link.connectTimeout = minOf(patience, 10_000)
+            link.readTimeout = patience
+            if (padded) link.setRequestProperty("Add-Padding", "true")
             token?.let { link.setRequestProperty("Authorization", "Bearer $it") }
             body?.let {
                 link.doOutput = true

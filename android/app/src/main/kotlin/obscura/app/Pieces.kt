@@ -204,9 +204,19 @@ fun UnlockScreen(keeper: Keeper, cancel: (() -> Unit)? = null, opened: suspend (
             }
         }
     }
+    // The keys were changed on another device, and the password isn't enough.
+    var needsKit by remember { mutableStateOf(false) }
+    var secret by remember { mutableStateOf("") }
     val typed: suspend () -> Unit = {
-        keeper.unlock(password)
+        try {
+            if (needsKit && secret.isNotEmpty()) keeper.renew(password, secret) else keeper.unlock(password)
+        } catch (e: KeysChanged) {
+            needsKit = true
+            throw e
+        }
         password = ""
+        secret = ""
+        needsKit = false
         keeper.keepQuick(activity)
         opened()
     }
@@ -218,6 +228,7 @@ fun UnlockScreen(keeper: Keeper, cancel: (() -> Unit)? = null, opened: suspend (
     Screen("Obscura", cancel, "Cancel") {
         Wrong(doing.problem)
         Field("Master password", password, { password = it }, secret = true, tag = "master", go = { doing.run(typed) })
+        if (needsKit) Field("Secret key", secret, { secret = it }, "From the new emergency kit", mono = true)
         Do("Unlock", doing, password.isNotEmpty(), work = typed)
         Note("It's also needed after a restart and every 14 days.")
         if (quick) TextButton(finger, enabled = !doing.busy) { Text("Use fingerprint or face") }

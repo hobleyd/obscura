@@ -79,7 +79,8 @@ impl fmt::Debug for SecretKey {
 }
 
 /// What the server keeps for an account. Nothing here is secret, and nothing
-/// here is trusted: changing any of it makes unlocking fail.
+/// here is trusted: changing any of it makes unlocking fail, but for
+/// `sign_in_key`, which only the server itself uses.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AccountRecord {
@@ -178,15 +179,11 @@ impl Account {
         Ok(Self { id: record.account, key: Key::from_slice(&key)?, sign_in: derived.sign_in })
     }
 
-    /// A new password, salt and sign-in key for the same vaults. The secret key
-    /// may be replaced at the same time.
-    pub fn rekey(
-        &self,
-        password: &SecretString,
-        secret: &SecretKey,
-        kdf: KdfParams,
-    ) -> Result<(Self, AccountRecord)> {
-        Self::protect(self.id, self.key.clone(), password, secret, kdf)
+    /// The same account with every key new, even if the password and secret key
+    /// aren't: what the old ones opened, these don't, and the other way round.
+    /// Its vaults must be given new keys too (`Vault::move_to`).
+    pub fn renew(&self, password: &SecretString, secret: &SecretKey) -> Result<(Self, AccountRecord)> {
+        Self::protect(self.id, Key::generate(), password, secret, KdfParams::default())
     }
 
     /// The unlocked keys, for a client to hold in memory only (a browser
@@ -213,11 +210,13 @@ impl Account {
         SigningKey::from_bytes(self.sign_in.as_bytes()).sign(&challenge.message(self.id, SIGN_IN)).to_bytes()
     }
 
-    /// Approves replacing this account's record, with the key it has now: a
-    /// stolen session alone must not be able to lock the person out.
-    pub fn authorise(&self, challenge: &SignInChallenge, new: &AccountRecord) -> [u8; 64] {
+    /// Approves replacing this account's record and the vaults under it (of which
+    /// `vaults` is `api::Moved::digest`), with the key it has now: a stolen
+    /// session alone must not be able to lock the person out.
+    pub fn authorise(&self, challenge: &SignInChallenge, new: &AccountRecord, vaults: &[u8; 32]) -> [u8; 64] {
         let mut message = challenge.message(self.id, REPLACE);
         message.extend(new.digest());
+        message.extend(vaults);
         SigningKey::from_bytes(self.sign_in.as_bytes()).sign(&message).to_bytes()
     }
 }
@@ -251,11 +250,13 @@ impl SignInChallenge {
     pub fn verify_replacement(
         &self,
         new: &AccountRecord,
+        vaults: &[u8; 32],
         sign_in_key: &[u8],
         signature: &[u8],
     ) -> Result<()> {
         let mut message = self.message(new.account, REPLACE);
         message.extend(new.digest());
+        message.extend(vaults);
         check_signature(sign_in_key, &message, signature)
     }
 }
@@ -333,17 +334,20 @@ mod tests {
     }
 
     #[test]
-    fn changing_the_password_keeps_the_vaults() {
-        let secret = SecretKey::generate();
-        let (account, old) = Account::create(&pw("old"), &secret).unwrap();
-        let vault = Uuid::new_v4();
-        let wrapped = account.wrap_vault_key(vault, &Key::generate());
-        let (_, new) = account.rekey(&pw("new"), &secret, KdfParams::default()).unwrap();
-        assert_ne!(old.sign_in_key, new.sign_in_key);
-        assert!(Account::unlock(&new, &pw("old"), &secret).is_err());
-        assert!(
-            Account::unlock(&new, &pw("new"), &secret).unwrap().unwrap_vault_key(vault, &wrapped).is_ok()
-        );
+    fn renewing_leaves_the_old_keys_good_for_nothing() {
+        let (secret, vault) = (SecretKey::generate(), Uuid::new_v4());
+        let (old, was) = Account::create(&pw("same"), &secret).unwrap();
+        // Even with the same password and secret key.
+        let (new, now) = old.renew(&pw("same"), &secret).unwrap();
+        assert_eq!((old.id, was.account), (new.id, now.account));
+        assert_ne!(was.sign_in_key, now.sign_in_key);
+        let wrapped = new.wrap_vault_key(vault, &Key::generate());
+        assert!(old.unwrap_vault_key(vault, &wrapped).is_err());
+        let again = Account::unlock(&now, &pw("same"), &secret).unwrap();
+        assert!(again.unwrap_vault_key(vault, &wrapped).is_ok());
+        let challenge =
+            SignInChallenge { origin: "https://v.example".into(), device: Uuid::new_v4(), nonce: random() };
+        assert!(challenge.verify(old.id, &now.sign_in_key, &old.sign_in(&challenge)).is_err());
     }
 
     #[test]
@@ -374,19 +378,21 @@ mod tests {
     fn replacing_the_record_needs_its_own_signature() {
         let secret = SecretKey::generate();
         let (account, old) = Account::create(&pw("x"), &secret).unwrap();
-        let (_, new) = account.rekey(&pw("y"), &secret, KdfParams::default()).unwrap();
+        let (_, new) = account.renew(&pw("y"), &secret).unwrap();
         new.check().unwrap();
         let c = SignInChallenge {
             origin: "https://vault.example".into(),
             device: Uuid::new_v4(),
             nonce: random(),
         };
-        let signature = account.authorise(&c, &new);
-        assert!(c.verify_replacement(&new, &old.sign_in_key, &signature).is_ok());
+        let vaults = [3; 32];
+        let signature = account.authorise(&c, &new, &vaults);
+        assert!(c.verify_replacement(&new, &vaults, &old.sign_in_key, &signature).is_ok());
+        assert!(c.verify_replacement(&new, &[4; 32], &old.sign_in_key, &signature).is_err());
         let mut altered = new.clone();
         altered.wrapped_key[30] ^= 1;
-        assert!(c.verify_replacement(&altered, &old.sign_in_key, &signature).is_err());
-        assert!(c.verify_replacement(&new, &old.sign_in_key, &account.sign_in(&c)).is_err());
+        assert!(c.verify_replacement(&altered, &vaults, &old.sign_in_key, &signature).is_err());
+        assert!(c.verify_replacement(&new, &vaults, &old.sign_in_key, &account.sign_in(&c)).is_err());
         assert!(c.verify(account.id, &old.sign_in_key, &signature).is_err());
     }
 }

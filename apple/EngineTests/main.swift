@@ -39,7 +39,8 @@ func item(_ title: String, _ password: String = "p") -> Item {
 }
 
 let (server, invite) = (CommandLine.arguments[1], CommandLine.arguments[2])
-let password = "correct horse battery staple"
+let password = "lantern gravel mosaic otter"
+let next = "velvet quarry thimble oak"
 
 let keychain = MemorySecrets()
 let phone = try folder("phone")
@@ -48,6 +49,10 @@ let refused = await fails("a bad invitation") {
     _ = try await app.create(server: server, invite: "wrong", password: password, device: "Phone")
 }
 check((refused as? ServerError)?.code == "bad_invite" && !app.isSetUp, what: "a refused account leaves nothing")
+for (bad, why) in [("password1234", "too easy"), ("correct horse battery staple", "stolen passwords")] {
+    let error = await fails(bad) { _ = try await app.create(server: server, invite: invite, password: bad, device: "Phone") }
+    check(Problem.words(for: error).contains(why), what: "it says why: \(Problem.words(for: error))")
+}
 let kit = try await app.create(server: server, invite: invite, password: password, device: "Phone")
 let onDisk = try String(contentsOf: phone.appending(path: "profile.json"), encoding: .utf8)
 check(!onDisk.contains(kit.secret_key), what: "the secret key stays out of the file")
@@ -99,17 +104,53 @@ try await laptop.join(server: kit.server, account: kit.account, secretKey: kit.s
 try await check(laptop.list().count == 18, laptop.item(id).password == "hunter2", what: "it gets everything")
 let devices = try await laptop.devices()
 check(devices.count == 2 && devices.filter(\.current).map(\.name) == ["Laptop"], what: "both devices are listed")
-try await laptop.signOut(devices.first { !$0.current }!.id)
-_ = try await app.save(nil, item("After signing out"))
 await app.sync()
-try await check(app.unsent == 0, what: "a signed-out device with the keys signs in again")
+try await check(app.newcomers().map(\.name) == ["Laptop"], laptop.newcomers().isEmpty, what: "the phone says so")
 print("joined another device")
+
+// Shut out, with a new secret key, while it had something unsent.
+_ = await fails("without the password") { _ = try await app.changeKeys(password: "no", replace: true) }
+let kit2 = try await app.changeKeys(password: password, replace: true)!
+check(kit2.secret_key != kit.secret_key && kit2.account == kit.account, what: "a new kit")
+await laptop.sync()
+try await check(laptop.status.problem == nil, !laptop.status.changed, what: "nothing changes until it's printed")
+let kept = try await laptop.save(nil, item("Unsent"))
+try await app.finishKeys()
+check(keychain.key == kit2.secret_key, what: "the keychain has the new one")
+_ = await fails("the extension, with the old keys") { _ = try await autofill.list() }
+try await check(autofill.unlockQuickly(), autofill.item(id).password == "hunter2", what: "Face ID opens it again")
+await laptop.sync()
+try await check(laptop.status.changed, laptop.unsent == 1, laptop.item(id).password == "hunter2", what: "it stops, and keeps its copy")
+for (secret, why) in [("", Problem.changed.text), (kit.secret_key, "Wrong password.")] {
+    let error = await fails("the old kit") { _ = try await laptop.renew(password: password, secretKey: secret) }
+    check(Problem.words(for: error) == why, what: "in words: \(Problem.words(for: error))")
+}
+await laptop.lock()
+try await laptop.unlock(password: password) // still opens what it has
+try await check(laptop.renew(password: password, secretKey: kit2.secret_key), what: "back, with the new kit")
+await laptop.sync()
+try await check(laptop.status == SyncStatus(at: laptop.status.at), laptop.unsent == 0, what: "syncing: \(laptop.status)")
+await app.sync()
+try await check(app.item(kept).title == "Unsent", app.list(search: "conflicting").isEmpty, what: "with what it hadn't sent")
+try await app.know(app.newcomers()[0].id)
+try await check(app.newcomers().isEmpty, what: "vouched for")
+print("shut a device out")
+
+// A new master password, typed on the other device's lock screen.
+_ = await fails("a weak one") { _ = try await app.changeKeys(password: password, next: "password1234", replace: false) }
+try await check(app.changeKeys(password: password, next: next, replace: false) == nil, what: "no new kit")
+await laptop.lock()
+try await laptop.unlock(password: next)
+try await check(laptop.list().count == app.list().count, what: "it takes the new one")
+await laptop.lock()
+_ = await fails("the old one") { try await laptop.unlock(password: password) }
+print("changed the password")
 
 // Locking.
 await app.lock()
 _ = await fails("reading while locked") { _ = try await app.list() }
 _ = await fails("a wrong password") { try await app.unlock(password: "no") }
-try await app.unlock(password: password)
+try await app.unlock(password: next)
 var old = keychain.quick!
 old.at.running -= QuickUnlock.lasts
 old.at.wall -= QuickUnlock.lasts
@@ -141,7 +182,7 @@ try await check(!app.status.online, app.status.problem == nil, app.unsent == 1, 
 try await check(app.item(id).password == "hunter2", what: "and still working")
 
 _ = await fails("forgetting without the password") { try await app.forget(password: "no") }
-try await app.forget(password: password)
+try await app.forget(password: next)
 check(!app.isSetUp && keychain.key == nil, what: "forgotten")
 _ = await fails("the extension carrying on") { _ = try await autofill.list() }
 print("all passed")

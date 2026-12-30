@@ -32,7 +32,7 @@ struct ItemView: View {
         if !item.passkeys.isEmpty {
             Section("Passkeys") {
                 ForEach(item.passkeys, id: \.self) { p in
-                    LabeledContent(p["rp_id"]?.text ?? "", value: p["user_name"]?.text ?? "")
+                    LabeledContent(p["rp_id"]?.text ?? "", value: (p["user_name"]?.text ?? "") + (p["replaced"] == nil ? "" : " (older)"))
                 }
             }
         }
@@ -209,7 +209,7 @@ struct EditView: View {
             }
             .onDelete { item.wrappedValue.totp.remove(atOffsets: $0) }
             ForEach(item.wrappedValue.passkeys, id: \.self) { p in
-                LabeledContent("Passkey", value: p["rp_id"]?.text ?? "")
+                LabeledContent(p["replaced"] == nil ? "Passkey" : "Older passkey", value: p["rp_id"]?.text ?? "")
             }
             .onDelete { item.wrappedValue.passkeys.remove(atOffsets: $0) }
             ExactField(name: "Add code", text: $secret, prompt: "Secret or otpauth://")

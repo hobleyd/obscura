@@ -7,7 +7,7 @@ final class ObscuraUITests: XCTestCase {
     private let app = XCUIApplication()
     private let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
     private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-    private let master = "correct horse battery staple"
+    private let master = "lantern gravel mosaic otter"
     private func setting(_ name: String) -> String { ProcessInfo.processInfo.environment[name]! }
 
     // Runs are slow, so each says as much as it can.
@@ -119,6 +119,23 @@ final class ObscuraUITests: XCTestCase {
         try passkeyInSafari()
         try passwordInSafari()
         lockAndUnlock()
+        changePassword()
+        lockAndUnlock()
+    }
+
+    private func changePassword() {
+        let next = "velvet quarry thimble oak"
+        tap(app.buttons["Settings"])
+        tap(app.buttons["Change the master password"])
+        type(master, into: app.secureTextFields["Master password"])
+        type(next, into: app.secureTextFields["Next"])
+        type(next + "\n", into: app.secureTextFields["Again"])
+        picture("10 new password")
+        app.swipeUp()
+        tap(app.buttons["Change it"])
+        XCTAssert(app.staticTexts["Everything has new keys"].waitForExistence(timeout: 40), "the password didn't change")
+        picture("10 changed")
+        tap(app.navigationBars.buttons.firstMatch)
     }
 
     private func createAccount() {

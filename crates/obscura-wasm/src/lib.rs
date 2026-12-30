@@ -12,8 +12,8 @@ pub struct Obscura(facade::Obscura);
 
 #[wasm_bindgen]
 impl Obscura {
-    pub fn create(server: &str, invite: &str, password: String, device: &str) -> Js<Obscura> {
-        Ok(Self(facade::Obscura::create(server, invite, &SecretString::new(password), device)?))
+    pub fn create(server: &str, invite: &str, password: String, breaches: &str, device: &str) -> Js<Obscura> {
+        Ok(Self(facade::Obscura::create(server, invite, &SecretString::new(password), breaches, device)?))
     }
 
     /// The registration to send, once.
@@ -83,6 +83,43 @@ impl Obscura {
 
     pub fn committed(&mut self) -> Js<()> {
         Ok(self.0.committed()?)
+    }
+
+    /// `is_current` for a locked profile.
+    pub fn same_record(profile: &str, record: &str) -> Js<bool> {
+        Ok(facade::same_record(profile, record)?)
+    }
+
+    pub fn is_current(&self, record: &str) -> Js<bool> {
+        Ok(self.0.is_current(record)?)
+    }
+
+    pub fn plan(&self, current: String, new: String, breaches: &str, new_secret_key: bool) -> Js<String> {
+        Ok(self.0.plan(&SecretString::new(current), &SecretString::new(new), breaches, new_secret_key)?)
+    }
+
+    pub fn planned_kit(&self, plan: &str) -> Js<String> {
+        Ok(self.0.planned_kit(plan)?)
+    }
+
+    pub fn rotate(&mut self, plan: &str, challenge: &str) -> Js<String> {
+        Ok(self.0.rotate(plan, challenge)?)
+    }
+
+    pub fn rotated(&mut self) -> Js<()> {
+        Ok(self.0.rotated()?)
+    }
+
+    pub fn saw_devices(&mut self, devices: &str) -> Js<bool> {
+        Ok(self.0.saw_devices(devices)?)
+    }
+
+    pub fn new_devices(&self) -> Js<String> {
+        Ok(self.0.new_devices()?)
+    }
+
+    pub fn know_device(&mut self, id: &str) -> Js<()> {
+        Ok(self.0.know_device(id)?)
     }
 
     pub fn list(&self, url: &str, search: &str) -> Js<String> {
@@ -168,6 +205,11 @@ impl Join {
         Ok(Self(facade::Join::new(server, record, secret_key, &SecretString::new(password), device)?))
     }
 
+    /// For a device that was here before the keys changed.
+    pub fn renew(profile: &str, record: &str, secret_key: &str, password: String) -> Js<Join> {
+        Ok(Self(facade::Join::renew(profile, record, secret_key, &SecretString::new(password))?))
+    }
+
     pub fn challenge(&self) -> String {
         self.0.challenge()
     }
@@ -189,6 +231,11 @@ pub fn origin(server: &str) -> Js<String> {
 #[wasm_bindgen]
 pub fn check_id(id: &str) -> Js<String> {
     Ok(facade::check_id(id)?)
+}
+
+#[wasm_bindgen]
+pub fn breach_query(password: String) -> Js<String> {
+    Ok(facade::breach_query(&SecretString::new(password))?)
 }
 
 #[wasm_bindgen]

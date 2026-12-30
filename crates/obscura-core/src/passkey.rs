@@ -43,6 +43,10 @@ pub struct Passkey {
     private_key: SecretString,
     #[serde(default)]
     pub created: u64,
+    /// When a newer one was made for the same user. Kept, because the site may
+    /// never have saved the newer one, and nothing would tell us.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced: Option<u64>,
 }
 
 pub struct Registration {
@@ -100,6 +104,7 @@ impl Passkey {
             display_name: display_name.into(),
             private_key: encode_key(&key),
             created: now,
+            replaced: None,
         };
 
         let point = key.verifying_key().to_sec1_point(false);
@@ -145,6 +150,7 @@ impl Passkey {
             display_name: String::new(),
             private_key: encode_key(&key),
             created: 0,
+            replaced: None,
         })
     }
 

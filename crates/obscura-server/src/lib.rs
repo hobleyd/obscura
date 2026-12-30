@@ -32,6 +32,8 @@ use web::Web;
 
 /// Room to import a whole vault in one commit.
 const MAX_BODY: usize = 32 * 1024 * 1024;
+/// For strangers: a new account and its empty vault take about 2 KiB.
+const MAX_STRANGERS_BODY: usize = 16 * 1024;
 
 pub struct App {
     store: Arc<Mutex<Store>>,
@@ -176,6 +178,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/challenge", post(challenge))
         .route("/sign-in", post(sign_in))
         .route("/accounts/{id}", get(record))
+        .layer(DefaultBodyLimit::max(MAX_STRANGERS_BODY))
         .layer(middleware::from_fn_with_state(app.clone(), limit));
     let signed_in = Router::new()
         .route("/account", put(replace_record))
@@ -257,11 +260,13 @@ async fn replace_record(
     let challenge = app.challenge(&r.nonce, by.account, by.device)?;
     let old = app.db(move |s| s.record(by.account)).await?.ok_or(ApiError::SignInFailed)?;
     if r.record.account != by.account
-        || challenge.verify_replacement(&r.record, &old.sign_in_key, &r.signature).is_err()
+        || challenge
+            .verify_replacement(&r.record, &Moved::digest(&r.vaults), &old.sign_in_key, &r.signature)
+            .is_err()
     {
         return Err(ApiError::SignInFailed);
     }
-    app.ask(move |s| s.replace_record(&old, &r.record)).await?;
+    app.ask(move |s| s.replace_record(&old, &r.record, &r.vaults)).await?;
     tracing::info!(account = %by.account, "account record replaced");
     Ok(StatusCode::NO_CONTENT)
 }

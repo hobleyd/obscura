@@ -3,7 +3,7 @@
 // things. Pages only draw what this tells them.
 
 import { changed, disk, memory, prepare } from "./platform.js";
-import init, { Join, Obscura, check_id, generate, origin, totp, website } from "./wasm/obscura.js";
+import init, { Join, Obscura, breach_query, check_id, generate, origin, totp, website } from "./wasm/obscura.js";
 
 const FULL_UNLOCK = 14 * 24 * 3600; // then the password again, whatever happens
 const DEFAULTS = { lockAfter: 15 };
@@ -62,7 +62,7 @@ export async function lock() {
   vault?.free();
   vault = null;
   importing = false;
-  await memory.remove(["session", "times"]);
+  await memory.remove(["session", "times", "plan"]);
 }
 
 export const keep = () => disk.set({ profile: vault.profile() });
@@ -77,11 +77,12 @@ export function need() {
 class ServerError extends Error {
   constructor(status, code) {
     super(code);
+    this.code = code;
     this.status = status;
   }
 }
 
-async function request(server, method, path, { body, token } = {}) {
+async function request(server, method, path, { body, token, wait = 20000 } = {}) {
   let answer;
   try {
     answer = await fetch(`${server}/api/v1${path}`, {
@@ -94,7 +95,7 @@ async function request(server, method, path, { body, token } = {}) {
       credentials: "omit",
       redirect: "error",
       cache: "no-store",
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(wait),
     });
   } catch {
     throw new ServerError(0, "unreachable");
@@ -109,6 +110,25 @@ async function request(server, method, path, { body, token } = {}) {
 }
 
 const serverOf = (v) => JSON.parse(v.kit()).server;
+
+/// What Have I Been Pwned says about a new master password, given 5 of the 40
+/// digits of its hash. The core refuses weak ones first, reads the answer, and
+/// won't go on without one.
+async function breaches(password) {
+  const url = `https://api.pwnedpasswords.com/range/${breach_query(password)}`;
+  try {
+    const answer = await fetch(url, {
+      headers: { "Add-Padding": "true" },
+      credentials: "omit",
+      redirect: "error",
+      referrerPolicy: "no-referrer",
+      signal: AbortSignal.timeout(10000),
+    });
+    return answer.ok ? await answer.text() : "";
+  } catch {
+    return "";
+  }
+}
 
 async function signIn(server, who) {
   const challenge = await request(server, "POST", "/challenge", { body: who.challenge() });
@@ -127,7 +147,12 @@ async function asMe(method, path, body) {
       if (e.status !== 401) throw e;
     }
   }
-  const fresh = await signIn(server, mine);
+  const fresh = await signIn(server, mine).catch(async (e) => {
+    if (e.code !== "sign_in_failed") throw e;
+    const { account } = JSON.parse(mine.kit());
+    if (mine.is_current(await request(server, "GET", `/accounts/${account}`))) throw e;
+    throw new Error("account_changed"); // the keys, on another device
+  });
   if (vault !== mine) throw new Error("locked");
   mine.set_token(fresh);
   await keep();
@@ -136,9 +161,11 @@ async function asMe(method, path, body) {
 
 let syncing = null;
 let again = false;
+let changing = false; // the keys, which a sync would upset
 
 /// One at a time. A change made during a sync gets another after it.
 export function sync() {
+  if (changing) return Promise.resolve();
   if (syncing) {
     again = true;
     return syncing;
@@ -164,6 +191,8 @@ async function syncOnce() {
       const conflicts = mine.apply(contents);
       await keep();
       if (conflicts) status.problem = "conflict";
+      if (mine.saw_devices(await asMe("GET", "/devices"))) await keep();
+      if (vault !== mine) return;
       const commit = mine.commit();
       if (!commit) break;
       try {
@@ -189,7 +218,61 @@ async function syncOnce() {
 
 async function showStatus() {
   const { status } = await memory.get("status");
-  changed(Boolean(vault && status && (!status.online || (status.problem && status.problem !== "conflict"))));
+  const trouble = status && (!status.online || (status.problem && status.problem !== "conflict"));
+  changed(Boolean(vault && (trouble || newcomers().length)));
+}
+
+const newcomers = () => (vault ? JSON.parse(vault.new_devices()) : []);
+
+// ---- new keys ----
+
+/// Waits for any sync, so that nothing else is changing the vault, and has the
+/// latest of it.
+async function upToDate() {
+  await sync();
+  const { status } = await memory.get("status");
+  if (!status.online) throw new Error("unreachable");
+  if (status.problem && status.problem !== "conflict") throw new Error(status.problem);
+}
+
+async function changeKeys(plan) {
+  if (changing) throw new Error("the keys are being changed already");
+  for (let tries = 0; ; tries++) {
+    await upToDate();
+    const mine = need();
+    changing = true;
+    try {
+      const challenge = await request(serverOf(mine), "POST", "/challenge", { body: mine.challenge() });
+      await asMe("PUT", "/account", mine.rotate(plan, challenge));
+      if (vault !== mine) throw new Error("locked");
+      mine.rotated();
+      await unlocked(mine);
+      break;
+    } catch (e) {
+      if (e.status !== 409 || tries >= 5) throw e; // or another device got in first
+    } finally {
+      changing = false;
+    }
+  }
+  await memory.remove("plan");
+  sync();
+}
+
+/// For a browser that was here before the keys changed on another device. False
+/// if they haven't.
+async function renew(password, secret, wait) {
+  const { profile } = await disk.get("profile");
+  const { server, record } = JSON.parse(profile);
+  const latest = await request(server, "GET", `/accounts/${record.account}`, { wait });
+  if (vault ? vault.is_current(latest) : Obscura.same_record(profile, latest)) return false;
+  const join = Join.renew(profile, latest, secret, password);
+  const token = await signIn(server, join);
+  const joined = join.finish(await request(server, "GET", "/vaults", { token }), token);
+  joined.apply(await request(server, "GET", `/vaults/${joined.vault()}?since=0`, { token }));
+  vault?.free();
+  await unlocked(joined);
+  sync();
+  return true;
 }
 
 // ---- what pages can ask for ----
@@ -198,13 +281,13 @@ export const commands = {
   async state() {
     const { profile } = await disk.get("profile");
     const { status } = await memory.get("status");
-    return { ready: Boolean(profile), unlocked: Boolean(vault), unsent: vault?.unsent() ?? 0, status, settings: await settings() };
+    return { ready: Boolean(profile), unlocked: Boolean(vault), unsent: vault?.unsent() ?? 0, newcomers: newcomers(), status, settings: await settings() };
   },
 
   async create({ server, invite, password, device }) {
     await fresh();
     const address = origin(server);
-    const made = Obscura.create(address, invite, password, device);
+    const made = Obscura.create(address, invite, password, await breaches(password), device);
     try {
       await request(address, "POST", "/register", { body: made.register() });
     } catch (e) {
@@ -231,8 +314,51 @@ export const commands = {
 
   async unlock({ password }) {
     const { profile } = await disk.get("profile");
-    await unlocked(Obscura.unlock(profile, password));
+    let opened;
+    try {
+      opened = Obscura.unlock(profile, password);
+    } catch (wrong) {
+      // Or right, but changed on another device since this one last looked.
+      let changed = false;
+      try {
+        changed = await renew(password, "", 4000);
+      } catch (e) {
+        if (!(e instanceof ServerError)) throw new Error("account_changed");
+      }
+      if (changed) return;
+      throw wrong;
+    }
+    await unlocked(opened);
     sync();
+  },
+
+  /// Catches up with keys changed elsewhere. `secret` is empty unless there's a
+  /// new kit.
+  async renew({ password, secret }) {
+    if (!(await renew(password, secret ?? ""))) throw new Error("the keys haven't changed");
+  },
+
+  /// Makes new keys: for a new master password, or to shut out other devices.
+  /// With a new secret key nothing changes until `finishKeys`: gives the new kit.
+  async changeKeys({ password, next, replace }) {
+    if (!need().check_password(password)) throw new Error("wrong password");
+    const wanted = next || password;
+    const plan = need().plan(password, wanted, wanted === password ? "" : await breaches(wanted), Boolean(replace));
+    if (!replace) return changeKeys(plan);
+    await memory.set({ plan });
+    return JSON.parse(vault.planned_kit(plan));
+  },
+
+  async finishKeys() {
+    const { plan } = await memory.get("plan");
+    if (!plan) throw new Error("this took too long, so nothing was changed. Start again, and throw away the kit you just printed");
+    await changeKeys(plan);
+  },
+
+  async knowDevice({ device }) {
+    need().know_device(device);
+    await keep();
+    await showStatus();
   },
 
   lock,
@@ -293,7 +419,6 @@ export const commands = {
   },
 
   devices: async () => JSON.parse(await asMe("GET", "/devices")),
-  signOut: ({ device }) => asMe("DELETE", `/devices/${check_id(device)}`),
 
   async settings({ lockAfter }) {
     const value = Number(lockAfter);

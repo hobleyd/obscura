@@ -5,8 +5,10 @@ import UniformTypeIdentifiers
 enum Page: Hashable {
     case item(String)
     case edit(String?)
-    case settings, devices, importing, showKit, remove
+    case settings, devices, importing, showKit, remove, newPassword, renew, keysChanged(Bool)
     case kit(Kit)
+    case newKit(Kit)
+    case shutOut(Device)
 }
 
 extension Kit: Hashable {
@@ -26,6 +28,7 @@ final class Model {
     var search = ""
     var status = SyncStatus()
     var unsent = 0
+    var newcomers: [Device] = []
     private var syncing: Task<Void, Never>?
     private var leaving = UIBackgroundTaskIdentifier.invalid
     private var locking: Task<Void, Never>?
@@ -95,6 +98,7 @@ final class Model {
         // The AutoFill extension may have changed things too.
         if let found = try? await keeper.list(search: search) { rows = found }
         (status, unsent) = (await keeper.status, await keeper.unsent)
+        newcomers = (try? await keeper.newcomers()) ?? []
     }
 
     /// Once now, then every minute while the app is in use.
@@ -112,6 +116,20 @@ final class Model {
         await keeper.sync()
         await reload()
         await Suggestions.update(from: keeper)
+    }
+
+    /// New keys, by way of the new kit if there is one.
+    func changeKeys(password: String, next: String? = nil, replace: Bool) async throws {
+        if let kit = try await keeper.changeKeys(password: password, next: next, replace: replace) {
+            path[path.count - 1] = .newKit(kit)
+        } else {
+            await keysChanged(false)
+        }
+    }
+
+    func keysChanged(_ newKit: Bool) async {
+        path = [.keysChanged(newKit)]
+        await changed()
     }
 
     /// After any change made here.

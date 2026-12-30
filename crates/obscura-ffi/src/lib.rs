@@ -73,8 +73,15 @@ impl Vault {
 #[uniffi::export]
 impl Vault {
     #[uniffi::constructor]
-    pub fn create(server: &str, invite: &str, password: String, device: &str) -> Outcome<Arc<Self>> {
-        Ok(Self::new(facade::Obscura::create(server, invite, &SecretString::new(password), device)?))
+    pub fn create(
+        server: &str,
+        invite: &str,
+        password: String,
+        breaches: &str,
+        device: &str,
+    ) -> Outcome<Arc<Self>> {
+        let password = SecretString::new(password);
+        Ok(Self::new(facade::Obscura::create(server, invite, &password, breaches, device)?))
     }
 
     #[uniffi::constructor]
@@ -148,6 +155,45 @@ impl Vault {
 
     pub fn committed(&self) -> Outcome<()> {
         Ok(self.lock().committed()?)
+    }
+
+    pub fn is_current(&self, record: &str) -> Outcome<bool> {
+        Ok(self.lock().is_current(record)?)
+    }
+
+    pub fn plan(
+        &self,
+        current: String,
+        new: String,
+        breaches: &str,
+        new_secret_key: bool,
+    ) -> Outcome<String> {
+        let (current, new) = (SecretString::new(current), SecretString::new(new));
+        Ok(self.lock().plan(&current, &new, breaches, new_secret_key)?)
+    }
+
+    pub fn planned_kit(&self, plan: &str) -> Outcome<String> {
+        Ok(self.lock().planned_kit(plan)?)
+    }
+
+    pub fn rotate(&self, plan: &str, challenge: &str) -> Outcome<String> {
+        Ok(self.lock().rotate(plan, challenge)?)
+    }
+
+    pub fn rotated(&self) -> Outcome<()> {
+        Ok(self.lock().rotated()?)
+    }
+
+    pub fn saw_devices(&self, devices: &str) -> Outcome<bool> {
+        Ok(self.lock().saw_devices(devices)?)
+    }
+
+    pub fn new_devices(&self) -> Outcome<String> {
+        Ok(self.lock().new_devices()?)
+    }
+
+    pub fn know_device(&self, id: &str) -> Outcome<()> {
+        Ok(self.lock().know_device(id)?)
     }
 
     pub fn list(&self, at: &str, search: &str) -> Outcome<String> {
@@ -265,6 +311,21 @@ impl Join {
         Ok(Arc::new(Self(Mutex::new(Some(join)))))
     }
 
+    /// For a device that was here before the keys changed. `new_secret_key` is
+    /// empty if there's no new kit.
+    #[uniffi::constructor]
+    pub fn renew(
+        profile: &str,
+        secret_key: &str,
+        record: &str,
+        new_secret_key: &str,
+        password: String,
+    ) -> Outcome<Arc<Self>> {
+        let whole = facade::whole(profile, secret_key)?;
+        let join = facade::Join::renew(&whole, record, new_secret_key, &SecretString::new(password))?;
+        Ok(Arc::new(Self(Mutex::new(Some(join)))))
+    }
+
     pub fn challenge(&self) -> Outcome<String> {
         self.with(facade::Join::challenge)
     }
@@ -287,6 +348,17 @@ pub fn origin(server: &str) -> Outcome<String> {
 #[uniffi::export]
 pub fn check_id(id: &str) -> Outcome<String> {
     Ok(facade::check_id(id)?)
+}
+
+/// `Vault::is_current` for a locked profile.
+#[uniffi::export]
+pub fn same_record(profile: &str, record: &str) -> Outcome<bool> {
+    Ok(facade::same_record(profile, record)?)
+}
+
+#[uniffi::export]
+pub fn breach_query(password: String) -> Outcome<String> {
+    Ok(facade::breach_query(&SecretString::new(password))?)
 }
 
 #[uniffi::export]

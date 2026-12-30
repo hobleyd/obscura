@@ -66,6 +66,9 @@ struct Problem: LocalizedError, Equatable {
     var errorDescription: String? { text }
 
     static let locked = Problem("Obscura is locked.")
+    static let changed = Problem("Your master password or emergency kit was changed on another device.")
+
+    static func ~= (pattern: Problem, error: Error) -> Bool { error as? Problem == pattern }
 
     /// Any error, in words that say what to do.
     static func words(for error: Error) -> String {
@@ -102,7 +105,7 @@ func describe(place: JSON) -> (name: String, detail: String) {
         let port = place["port"].map { ":\($0.number)" } ?? ""
         let scheme = place["insecure"]?.flag == true ? "http://" : ""
         let exact = place["scope"]?.text == "host"
-        return (scheme + (place["host"]?.text ?? "") + port, exact ? "This address only" : "And its subdomains")
+        return (scheme + (place["host"]?.text ?? "") + port, exact ? "This address only" : "And the rest of its site")
     case "ios_app": return (place["bundle_id"]?.text ?? "", "iPhone app")
     case "android_app": return (place["package"]?.text ?? "", "Android app")
     default: return ("Unknown", "From a newer version")
@@ -181,9 +184,10 @@ struct Identity: Codable, Hashable, Sendable {
     var handle: String?
 }
 
-struct Device: Codable, Identifiable, Sendable {
+struct Device: Codable, Identifiable, Hashable, Sendable {
     var id: String
     var name: String
+    var signed_in: Double
     var last_seen: Double
     var current: Bool
 }

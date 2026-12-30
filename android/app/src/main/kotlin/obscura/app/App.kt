@@ -1,5 +1,6 @@
 package obscura.app
 
+import android.app.Activity
 import android.app.Application
 import android.content.ClipData
 import android.content.ClipDescription
@@ -29,6 +30,11 @@ sealed interface Page {
     data class Show(val id: String) : Page
     data class Edit(val id: String?) : Page
     data class ShowKit(val kit: Kit) : Page
+    data class NewKit(val kit: Kit) : Page
+    data class ShutOut(val device: Device) : Page
+    data class KeysDone(val newKit: Boolean) : Page
+    data object NewPassword : Page
+    data object Renew : Page
     data object Settings : Page
     data object Devices : Page
     data object Import : Page
@@ -55,6 +61,8 @@ class Model(private val context: Context) {
         private set
     var unsent by mutableStateOf(0)
         private set
+    var newcomers by mutableStateOf(emptyList<Device>())
+        private set
 
     private var syncing: Job? = null
     private var locking: Job? = null
@@ -80,6 +88,7 @@ class Model(private val context: Context) {
         syncing?.cancel()
         unlocked = false
         rows = emptyList()
+        newcomers = emptyList()
         search = ""
         // What someone was typing is worth keeping; the lock screen replaces it.
         if (path.lastOrNull() !is Page.Edit) path.clear()
@@ -120,7 +129,10 @@ class Model(private val context: Context) {
     // ---- contents ----
 
     suspend fun reload() {
-        try { rows = keeper.list(search = search) } catch (_: Problem) { }
+        try {
+            rows = keeper.list(search = search)
+            newcomers = keeper.newcomers()
+        } catch (_: Problem) { }
         status = keeper.status
         unsent = keeper.unsent()
     }
@@ -139,6 +151,19 @@ class Model(private val context: Context) {
     suspend fun sync() {
         keeper.sync()
         reload()
+    }
+
+    /** New keys, by way of the new kit if there is one. */
+    suspend fun changeKeys(activity: Activity, password: String, next: String?, replace: Boolean) {
+        val kit = keeper.changeKeys(password, next, replace)
+        if (kit != null) path[path.lastIndex] = Page.NewKit(kit) else keysChanged(activity, false)
+    }
+
+    suspend fun keysChanged(activity: Activity, newKit: Boolean) {
+        path.clear()
+        path.add(Page.KeysDone(newKit))
+        keeper.keepQuick(activity)
+        changed()
     }
 
     /** After any change made here. */

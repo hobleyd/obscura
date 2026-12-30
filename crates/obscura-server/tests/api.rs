@@ -11,7 +11,6 @@ use obscura_core::{
     account::{Account, AccountRecord, SecretKey, SignInChallenge},
     api::*,
     item::Item,
-    kdf::KdfParams,
     secret::{Key, SecretString},
     vault::{Change, Checkpoint, Vault},
 };
@@ -305,25 +304,65 @@ async fn changing_the_password_needs_the_old_one_and_signs_everyone_out() {
     let server = Server::start();
     let me = join(&server).await;
     let token = Some(me.token.as_str());
-    let (_, record) = me.account.rekey(&password("new"), &me.secret, KdfParams::default()).unwrap();
+    let (new, record) = me.account.renew(&password("new"), &me.secret).unwrap();
+    let moved = Vault::new(me.vault.id, Key::generate());
+    let commit = me.vault.move_to(&moved, &me.checkpoint, &[Change::Put(me.item, &item("moved"))]).unwrap();
+    let vaults = vec![Moved {
+        id: me.vault.id,
+        wrapped_key: new.wrap_vault_key(me.vault.id, &Key::generate()),
+        commit: (&commit).into(),
+    }];
+    let digest = Moved::digest(&vaults);
 
     // A thief with only the session signs with a key of their own.
     let (thief, _) = Account::create(&password("t"), &me.secret).unwrap();
     let c = server.challenge(me.account.id, me.device).await;
     let forged = ReplaceRecord {
         record: record.clone(),
+        vaults: vaults.clone(),
         nonce: c.nonce.to_vec(),
-        signature: thief.authorise(&c, &record).to_vec(),
+        signature: thief.authorise(&c, &record, &digest).to_vec(),
     };
     assert_eq!(server.send("PUT", "/account", token, &forged).await, StatusCode::FORBIDDEN);
 
     let c = server.challenge(me.account.id, me.device).await;
-    let signature = me.account.authorise(&c, &record).to_vec();
+    let signature = me.account.authorise(&c, &record, &digest).to_vec();
     let mut weak = record.clone();
     weak.kdf.iterations = 1;
-    let request = ReplaceRecord { record: weak, nonce: c.nonce.to_vec(), signature: signature.clone() };
+    let request = ReplaceRecord {
+        record: weak,
+        vaults: vaults.clone(),
+        nonce: c.nonce.to_vec(),
+        signature: signature.clone(),
+    };
     assert_eq!(server.send("PUT", "/account", token, &request).await, StatusCode::UNPROCESSABLE_ENTITY);
-    let request = ReplaceRecord { record: record.clone(), nonce: c.nonce.to_vec(), signature };
+    // Signed for these vaults and no others.
+    let request =
+        ReplaceRecord { record: record.clone(), vaults: vec![], nonce: c.nonce.to_vec(), signature };
+    assert_eq!(server.send("PUT", "/account", token, &request).await, StatusCode::FORBIDDEN);
+
+    // Properly signed, but a vault would be left behind, is out of date, is named
+    // twice, or is someone else's: nothing changes at all.
+    let mut stale = vaults.clone();
+    stale[0].commit.version -= 1;
+    let mut foreign = vaults.clone();
+    foreign[0].id = Uuid::new_v4();
+    for bad in [vec![], stale, [&vaults[..], &vaults[..]].concat(), foreign] {
+        let c = server.challenge(me.account.id, me.device).await;
+        let signature = me.account.authorise(&c, &record, &Moved::digest(&bad)).to_vec();
+        let request =
+            ReplaceRecord { record: record.clone(), vaults: bad, nonce: c.nonce.to_vec(), signature };
+        assert_eq!(server.send("PUT", "/account", token, &request).await, StatusCode::CONFLICT);
+    }
+    let path = format!("/vaults/{}?since=0", me.vault.id);
+    let same: VaultContents = server.fetch(&path, token).await.unwrap();
+    assert_eq!(same.version, me.checkpoint.manifest.version);
+    let same: AccountRecord = server.fetch(&format!("/accounts/{}", me.account.id), None).await.unwrap();
+    assert_eq!(same, me.record);
+
+    let c = server.challenge(me.account.id, me.device).await;
+    let signature = me.account.authorise(&c, &record, &digest).to_vec();
+    let request = ReplaceRecord { record: record.clone(), vaults, nonce: c.nonce.to_vec(), signature };
     assert_eq!(server.send("PUT", "/account", token, &request).await, StatusCode::NO_CONTENT);
 
     assert_eq!(server.fetch::<Vec<Device>>("/devices", token).await.unwrap_err(), StatusCode::UNAUTHORIZED);
@@ -331,7 +370,24 @@ async fn changing_the_password_needs_the_old_one_and_signs_everyone_out() {
     let got: AccountRecord = server.fetch(&format!("/accounts/{}", me.account.id), None).await.unwrap();
     assert_ne!(got, me.record);
     let account = Account::unlock(&got, &password("new"), &me.secret).unwrap();
-    assert!(server.sign_in(&account, me.device).await.is_ok());
+    let token = server.sign_in(&account, me.device).await.unwrap().token;
+    let got: VaultContents = server.fetch(&path, Some(&token)).await.unwrap();
+    let at = moved.accept(Some(&me.checkpoint), got.version, &got.manifest).unwrap();
+    assert_eq!(got.items.len(), at.manifest.items.len());
+    assert_eq!(moved.open_item(&at, me.item, &got.items[0].sealed).unwrap(), item("moved"));
+}
+
+#[tokio::test]
+async fn strangers_cannot_send_much() {
+    let server = Server::start();
+    let big = format!("{{\"invite\":\"{}\"}}", "a".repeat(20_000));
+    for path in ["/register", "/challenge", "/sign-in"] {
+        assert_eq!(
+            server.raw("POST", path, None, big.clone()).await.0,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "{path}"
+        );
+    }
 }
 
 #[tokio::test]

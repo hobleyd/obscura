@@ -1,7 +1,10 @@
 //! What a locked vault still knows, for systems that ask for suggestions before
 //! anyone has unlocked it (Android). iOS keeps such a list itself.
 
-use crate::{Client, passkeys::Choice};
+use crate::{
+    Client,
+    passkeys::{Choice, titled},
+};
 use obscura_core::{
     Uuid,
     matching::{Association, Match, Target},
@@ -24,6 +27,8 @@ struct Key {
     rp_id: String,
     credential_id: String,
     user_name: String,
+    #[serde(default)]
+    replaced: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -52,6 +57,7 @@ impl Client {
                         rp_id: p.rp_id.clone(),
                         credential_id: p.credential_id.clone(),
                         user_name: p.user_name.clone(),
+                        replaced: p.replaced.is_some(),
                     })
                     .collect(),
             })
@@ -61,9 +67,11 @@ impl Client {
 
 /// Only certain matches: anything less needs the vault, and a person's say.
 pub fn logins<'a>(hints: &'a [Hint], target: &Target) -> Vec<Login<'a>> {
+    let best = |h: &Hint| h.places.iter().map(|p| p.matches(target)).max().unwrap_or(Match::No);
+    let exact = hints.iter().any(|h| best(h) == Match::Exact);
     hints
         .iter()
-        .filter(|h| h.places.iter().any(|p| p.matches(target) == Match::Yes))
+        .filter(|h| crate::belongs(best(h), exact) == 2)
         .map(|h| Login {
             id: h.id,
             title: &h.title,
@@ -75,13 +83,17 @@ pub fn logins<'a>(hints: &'a [Hint], target: &Target) -> Vec<Login<'a>> {
 }
 
 pub fn passkeys(hints: &[Hint], rp_id: &str, allowed: &[String]) -> Vec<Choice> {
-    hints
+    let mut found: Vec<_> = hints
         .iter()
         .flat_map(|h| h.passkeys.iter().map(move |k| (h, k)))
         .filter(|(_, k)| k.rp_id == rp_id && (allowed.is_empty() || allowed.contains(&k.credential_id)))
+        .collect();
+    found.sort_by_key(|(_, k)| k.replaced);
+    found
+        .into_iter()
         .map(|(h, k)| Choice {
             item: h.id,
-            title: h.title.clone(),
+            title: titled(&h.title, k.replaced),
             credential_id: k.credential_id.clone(),
             user_name: k.user_name.clone(),
         })

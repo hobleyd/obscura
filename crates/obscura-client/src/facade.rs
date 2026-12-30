@@ -7,13 +7,14 @@
 //! browser or the system.
 
 use crate::{
-    Client, Joining,
+    Client, Joining, Plan,
     hints::{self, Hint},
     passkeys::{NewPasskey, Registered, Signed},
 };
 use data_encoding::BASE64;
 use obscura_core::{
     Uuid,
+    account::AccountRecord,
     api::Challenge,
     item::Item,
     matching::{Association, Scope, Target},
@@ -99,8 +100,15 @@ impl From<Client> for Obscura {
 }
 
 impl Obscura {
-    pub fn create(server: &str, invite: &str, password: &SecretString, device: &str) -> Outcome<Obscura> {
-        let (client, register) = Client::create(server, invite, password, device)?;
+    /// `breaches` is the answer to `breach_query`.
+    pub fn create(
+        server: &str,
+        invite: &str,
+        password: &SecretString,
+        breaches: &str,
+        device: &str,
+    ) -> Outcome<Obscura> {
+        let (client, register) = Client::create(server, invite, password, breaches, device)?;
         Ok(Self { client, register: Some(to_json(&register)?), import: None })
     }
 
@@ -184,6 +192,55 @@ impl Obscura {
 
     pub fn committed(&mut self) -> Outcome<()> {
         Ok(self.client.committed()?)
+    }
+
+    // ---- new keys, and other devices ----
+
+    /// Whether the server's account record is the one this device knows. If not,
+    /// the keys were changed on another, and only `Join::renew` will do.
+    pub fn is_current(&self, record: &str) -> Outcome<bool> {
+        Ok(self.client.is_current(&from_json(record)?))
+    }
+
+    /// See `Client::plan`. The answer holds secrets: memory only.
+    pub fn plan(
+        &self,
+        current: &SecretString,
+        new: &SecretString,
+        breaches: &str,
+        new_secret_key: bool,
+    ) -> Outcome<String> {
+        to_json(&self.client.plan(current, new, breaches, new_secret_key)?)
+    }
+
+    /// The kit as it will be, to show first if the secret key is new.
+    pub fn planned_kit(&self, plan: &str) -> Outcome<String> {
+        let mut kit: Value = from_json(&self.kit())?;
+        kit["secret_key"] = from_json::<Plan>(plan)?.secret_key.expose().into();
+        Ok(kit.to_string())
+    }
+
+    /// The change to send, answering a fresh challenge.
+    pub fn rotate(&mut self, plan: &str, challenge: &str) -> Outcome<String> {
+        let nonce = from_json::<Challenge>(challenge)?.nonce;
+        to_json(&self.client.rotate(&from_json(plan)?, &nonce)?)
+    }
+
+    pub fn rotated(&mut self) -> Outcome<()> {
+        Ok(self.client.rotated()?)
+    }
+
+    /// Takes in the server's list of devices. True if that needs saving.
+    pub fn saw_devices(&mut self, devices: &str) -> Outcome<bool> {
+        Ok(self.client.saw_devices(from_json(devices)?)?)
+    }
+
+    pub fn new_devices(&self) -> Outcome<String> {
+        to_json(&self.client.new_devices())
+    }
+
+    pub fn know_device(&mut self, id: &str) -> Outcome<()> {
+        Ok(self.client.know_device(uuid(id)?)?)
     }
 
     pub fn list(&self, at: &str, search: &str) -> Outcome<String> {
@@ -344,6 +401,7 @@ impl Obscura {
             }
             for p in &item.passkeys {
                 let user = if p.user_name.is_empty() { &item.title } else { &p.user_name };
+                let user = crate::passkeys::titled(user, p.replaced.is_some());
                 found.push(json!({
                     "kind": "passkey", "item": id, "place": "domain", "at": p.rp_id, "user": user,
                     "credential": p.credential_id, "handle": p.user_handle,
@@ -471,6 +529,13 @@ impl Join {
         Ok(Self(Client::join(server, from_json(record)?, secret_key, password, device)?))
     }
 
+    /// For a device that was here before the keys changed, from its whole
+    /// profile. `secret_key` is empty if there's no new kit.
+    pub fn renew(profile: &str, record: &str, secret_key: &str, password: &SecretString) -> Outcome<Join> {
+        let secret_key = Some(secret_key).filter(|s| !s.trim().is_empty());
+        Ok(Self(Client::rejoin(from_json(profile)?, from_json(record)?, secret_key, password)?))
+    }
+
     pub fn challenge(&self) -> String {
         json!({ "account": self.0.account(), "device": self.0.device() }).to_string()
     }
@@ -501,6 +566,19 @@ pub fn check_id(id: &str) -> Outcome<String> {
     Ok(uuid(id)?.to_string())
 }
 
+/// `Obscura::is_current` for a locked profile, whole or not.
+pub fn same_record(profile: &str, record: &str) -> Outcome<bool> {
+    let mut profile: Value = from_json(profile)?;
+    let known: AccountRecord = serde_json::from_value(profile["record"].take())?;
+    Ok(known == from_json(record)?)
+}
+
+/// What to ask `https://api.pwnedpasswords.com/range/` about a new master password.
+/// Fails if it's weak.
+pub fn breach_query(password: &SecretString) -> Outcome<String> {
+    Ok(obscura_core::strength::breach_query(password)?)
+}
+
 pub fn generate(length: usize, symbols: bool) -> String {
     obscura_core::generate::password(length, symbols).expose().to_owned()
 }
@@ -527,11 +605,11 @@ mod tests {
     use super::*;
 
     fn pw() -> SecretString {
-        SecretString::new("m")
+        SecretString::new("lantern gravel mosaic otter")
     }
 
     fn new() -> Obscura {
-        Obscura::create("https://v.example", "x", &pw(), "d").unwrap()
+        Obscura::create("https://v.example", "x", &pw(), &obscura_core::strength::no_breaches(), "d").unwrap()
     }
 
     #[test]

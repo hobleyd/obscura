@@ -31,6 +31,7 @@ struct SettingsView: View {
             }
             Section {
                 NavigationLink("Import from Bitwarden or 2FAS", value: Page.importing)
+                NavigationLink("Change the master password", value: Page.newPassword)
                 NavigationLink("Devices signed in", value: Page.devices)
                 NavigationLink("Show the emergency kit", value: Page.showKit)
             }
@@ -70,17 +71,9 @@ struct DevicesView: View {
                         }
                         Spacer()
                         if !device.current {
-                            TaskButton("Sign out", problem: $problem) {
-                                try await model.keeper.signOut(device.id)
-                                try await load()
-                            }
-                            .buttonStyle(.borderless)
+                            Button("Shut out") { model.path.append(.shutOut(device)) }.buttonStyle(.borderless)
                         }
                     }
-                }
-            } footer: {
-                if !devices.isEmpty {
-                    Text("Signing a device out stops it syncing until its owner unlocks it again. It keeps its own encrypted copy.")
                 }
             }
         }
@@ -89,6 +82,115 @@ struct DevicesView: View {
     }
 
     private func load() async throws { devices = try await model.keeper.devices() }
+}
+
+private let replaceWords = "Also make a new secret key"
+private let replaceNote = "Choose this if a device or an emergency kit was lost or stolen. You'll get a new kit to print, and your other devices will need it."
+
+struct NewPasswordView: View {
+    @Environment(Model.self) private var model
+    @State private var password = ""
+    @State private var next = ""
+    @State private var again = ""
+    @State private var replace = false
+    @State private var problem: String?
+
+    var body: some View {
+        Form {
+            ProblemRow(problem: problem)
+            Section {
+                SecureField("Master password now", text: $password).textContentType(.password).accessibilityIdentifier("Master password")
+            } footer: {
+                Text("Everything is encrypted again with new keys. Your other devices stop syncing until you type the new password on them.")
+            }
+            Section {
+                SecureField("New master password", text: $next).textContentType(.oneTimeCode).accessibilityIdentifier("Next")
+                SecureField("New master password again", text: $again).textContentType(.oneTimeCode).accessibilityIdentifier("Again")
+            } footer: {
+                Text(passwordNote)
+            }
+            Section { Toggle(replaceWords, isOn: $replace) } footer: { Text(replaceNote) }
+            TaskButton("Change it", problem: $problem) {
+                guard next == again else { throw Problem("The two new passwords are different.") }
+                try await model.changeKeys(password: password, next: next, replace: replace)
+            }
+            .disabled(password.isEmpty || next.isEmpty)
+        }
+        .navigationTitle("Master password")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Only new keys do that: a device that has the old ones can always sign in.
+struct ShutOutView: View {
+    @Environment(Model.self) private var model
+    var device: Device
+    @State private var password = ""
+    @State private var replace = true
+    @State private var problem: String?
+
+    var body: some View {
+        Form {
+            ProblemRow(problem: problem)
+            Section {
+                Text("\(device.name) and your other devices will stop syncing. Each needs your master password before it can start again.")
+            } footer: {
+                Text("It keeps the copy it already has. If someone else has it, also change the passwords that matter most, on the sites themselves.")
+            }
+            Section { Toggle(replaceWords, isOn: $replace) } footer: { Text(replaceNote) }
+            Section {
+                SecureField("Master password", text: $password).textContentType(.password).accessibilityIdentifier("Master password")
+                TaskButton("Shut it out", role: .destructive, problem: $problem) {
+                    try await model.changeKeys(password: password, replace: replace)
+                }
+                .disabled(password.isEmpty)
+            }
+        }
+        .navigationTitle("Shut out a device")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct KeysChangedView: View {
+    var newKit: Bool
+    var body: some View {
+        ContentUnavailableView(
+            "Everything has new keys", systemImage: "checkmark.circle",
+            description: Text(
+                newKit
+                    ? "On your other devices, Obscura will ask for your master password and the new secret key. Destroy the old kit."
+                    : "On your other devices, Obscura will ask for your master password."))
+    }
+}
+
+/// After the keys were changed on another device.
+struct RenewView: View {
+    @Environment(Model.self) private var model
+    @State private var password = ""
+    @State private var secret = ""
+    @State private var problem: String?
+
+    var body: some View {
+        Form {
+            ProblemRow(problem: problem)
+            Section {
+                SecureField("Master password, as it is now", text: $password).textContentType(.password)
+                    .accessibilityIdentifier("Master password")
+                ExactField(name: "Secret key", text: $secret, prompt: "If there's a new kit")
+                    .textInputAutocapitalization(.characters)
+                TaskButton("Continue", problem: $problem) {
+                    _ = try await model.keeper.renew(password: password, secretKey: secret)
+                    model.path = []
+                    await model.changed()
+                }
+                .disabled(password.isEmpty)
+            } footer: {
+                Text("\(Problem.changed.text) What you've changed here and not sent is kept.")
+            }
+        }
+        .navigationTitle("Sign in again")
+        .navigationBarTitleDisplayMode(.inline)
+    }
 }
 
 struct ImportView: View {

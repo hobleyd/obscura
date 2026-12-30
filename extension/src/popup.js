@@ -29,8 +29,27 @@ async function show(title, back, tools, ...content) {
 }
 
 function banner() {
+  return [trouble(), ...state.newcomers.map(newcomer)].filter(Boolean);
+}
+
+/// Someone with the kit and the master password. Usually the person.
+function newcomer(d) {
+  return h(
+    "p.banner",
+    { role: "alert" },
+    h("strong", d.name),
+    ` signed in to your account on ${new Date(d.signed_in * 1000).toLocaleString()}. Was that you? `,
+    action("button.plain", "Yes", async () => (await send("knowDevice", { device: d.id }), home())),
+    h("button.plain.danger", { type: "button", onclick: () => shutOut(d) }, "No, shut it out"),
+  );
+}
+
+function trouble() {
   const { status, unsent } = state;
   const waiting = unsent ? ` ${unsent} change${unsent > 1 ? "s" : ""} will be sent when it's back.` : "";
+  if (status?.problem === "account_changed") {
+    return h("p.banner", { role: "status" }, "Your master password or emergency kit was changed on another device, so this one has stopped syncing. ", h("button.plain", { type: "button", onclick: () => renew(home) }, "Continue"));
+  }
   let text;
   if (status?.online === false) {
     const since = status.at ? ` from ${new Date(status.at * 1000).toLocaleString()}` : "";
@@ -51,6 +70,8 @@ async function start() {
   if (!state.ready) return inTab ? welcome() : open("start");
   if (!state.unlocked) return unlock();
   if (view === "import") return importer();
+  if (view === "password") return newPassword();
+  if (view === "devices") return devices();
   return home();
 }
 
@@ -96,9 +117,9 @@ function create() {
       [
         server(),
         field("Invitation", { name: "invite", required: true }),
-        field("Master password", { type: "password", name: "password", required: true, minLength: 12 }),
+        field("Master password", { type: "password", name: "password", required: true }),
         field("Master password again", { type: "password", name: "again", required: true }),
-        h("p.quiet.small", "Use at least 12 characters: four or more random words are strong and easy to type. No one can reset it for you."),
+        h("p.quiet.small", "Four or more random words are strong and easy to type. No one can reset it for you. It's checked against lists of stolen passwords: that sends the first 5 digits of its hash, never the password."),
         device(),
         remember(),
       ],
@@ -134,12 +155,15 @@ function join() {
   );
 }
 
-function kit(details, first) {
-  const done = h("button.main", { type: "button", onclick: home, disabled: first }, "Done");
+/// `finish` is for a kit that replaces another, and only counts once it has run.
+function kit(details, first, finish) {
+  const done = finish ? action("button.main", "Use the new keys", finish) : h("button.main", { type: "button", onclick: home }, "Done");
+  done.disabled = first;
   show(
-    "Emergency kit",
-    first ? null : settings,
+    finish ? "Your new emergency kit" : "Emergency kit",
+    first && !finish ? null : settings,
     null,
+    finish && h("p", h("strong", "Print this now. "), "Nothing has changed yet: your old kit works until you choose “Use the new keys” below, and never after that."),
     h("p", "You need this and your master password to use Obscura anywhere new. ", h("strong", "Without it, your passwords can't be recovered by anyone.")),
     h(
       "dl",
@@ -164,9 +188,32 @@ function unlock() {
     null,
     null,
     form([password()], "Unlock", async (values) => {
-      await send("unlock", values);
+      try {
+        await send("unlock", values);
+      } catch (e) {
+        if (e.code === "account_changed") return renew(unlock);
+        throw e;
+      }
       start();
     }),
+  );
+}
+
+/// After the keys were changed on another device.
+function renew(back) {
+  show(
+    "Sign in again",
+    back,
+    null,
+    h("p", "Your master password or emergency kit was changed on another device. What you've changed here and not sent is kept."),
+    form(
+      [password("Master password, as it is now"), field("Secret key, only if there's a new emergency kit", { name: "secret", placeholder: "OB1-…" })],
+      "Sign in",
+      async (values) => {
+        await send("renew", values);
+        start();
+      },
+    ),
   );
 }
 
@@ -219,7 +266,7 @@ async function home() {
   await draw();
   refresh = async () => {
     state = await send("state");
-    main.querySelector(".status").replaceChildren(banner() || "");
+    main.querySelector(".status").replaceChildren(...banner());
     await draw();
   };
 }
@@ -259,7 +306,7 @@ async function offer(id, { display, warnings, origin }) {
 }
 
 const where = (a) => a.host ? `${a.host}${a.port ? `:${a.port}` : ""}` : (a.bundle_id ?? a.package);
-const kindOf = (a) => ({ website: a.scope === "host" ? "this address only" : "and its subdomains", ios_app: "iPhone app", android_app: "Android app" })[a.type];
+const kindOf = (a) => ({ website: a.scope === "host" ? "this address only" : "and the rest of its site", ios_app: "iPhone app", android_app: "Android app" })[a.type];
 
 async function item(id) {
   const it = await send("get", { id });
@@ -284,7 +331,7 @@ async function item(id) {
       it.password && secret("Password", it.password),
       codes,
       it.associations?.length && [h("dt", "Used for"), it.associations.map((a) => h("dd", h("span", where(a), " ", h("span.quiet.small", `(${kindOf(a)})`))))],
-      it.passkeys?.length && [h("dt", "Passkeys"), it.passkeys.map((p) => h("dd", h("span", p.rp_id, p.user_name && h("span.quiet", ` ${p.user_name}`))))],
+      it.passkeys?.length && [h("dt", "Passkeys"), it.passkeys.map((p) => h("dd", h("span", p.rp_id, p.user_name && h("span.quiet", ` ${p.user_name}`), p.replaced && h("span.quiet.small", " (older, in case the site never saved the newer one)"))))],
       it.fields?.map((f) => (f.hidden ? secret(f.name || "Field", f.value) : [h("dt", f.name || "Field"), h("dd", h("span", f.value))])),
       it.notes && [h("dt", "Notes"), h("dd", h("span.notes", it.notes))],
       it.password_history?.map((old) => secret(`Password until ${new Date(old.replaced * 1000).toLocaleDateString()}`, old.password)),
@@ -321,7 +368,7 @@ function edit(id, it) {
     } else {
       row.append(
         h("input", { value: a ? (a.insecure ? "http://" : "") + where(a) : "", placeholder: "example.com", ariaLabel: "Website", spellcheck: false }),
-        h("select", { ariaLabel: "How it matches" }, h("option", { value: "site" }, "and subdomains"), h("option", { value: "host", selected: a?.scope === "host" }, "only this")),
+        h("select", { ariaLabel: "How it matches" }, h("option", { value: "site" }, "and the rest of its site"), h("option", { value: "host", selected: a?.scope === "host" }, "only this")),
       );
     }
     row.append(h("button.plain.danger", { type: "button", ariaLabel: "Remove", onclick: () => row.remove() }, "✕"));
@@ -333,7 +380,7 @@ function edit(id, it) {
 
   const kept = (list, name) => (list ?? []).map((entry) => ({ entry, box: h("input", { type: "checkbox", checked: true }), name: name(entry) }));
   const codes = kept(it.totp, (t) => `One-time code${t.issuer ? ` for ${t.issuer}` : ""}`);
-  const passkeys = kept(it.passkeys, (p) => `Passkey for ${p.rp_id}${p.user_name ? ` (${p.user_name})` : ""}`);
+  const passkeys = kept(it.passkeys, (p) => `${p.replaced ? "Older passkey" : "Passkey"} for ${p.rp_id}${p.user_name ? ` (${p.user_name})` : ""}`);
 
   show(
     id ? "Edit" : "New item",
@@ -406,6 +453,7 @@ async function settings() {
     h(
       "div.stack",
       h("button", { type: "button", onclick: () => (web ? importer() : open("import")) }, "Import from Bitwarden or 2FAS"),
+      h("button", { type: "button", onclick: () => (web ? newPassword() : open("password")) }, "Change the master password"),
       h("button", { type: "button", onclick: devices }, "Devices signed in"),
       h("button", { type: "button", onclick: () => confirm("Emergency kit", "Show it", "kit", kit) }, "Show the emergency kit"),
       h("button.danger", { type: "button", onclick: () => confirm("Remove from this browser", "Remove", "forget", () => location.reload(), "Your account and other devices aren't affected. You'll need your emergency kit to add this browser again. Changes that haven't been sent will be lost.") }, "Remove from this browser"),
@@ -435,15 +483,68 @@ async function devices() {
           h(
             "li",
             h("div.open", h("strong", d.name, d.current ? " (this one)" : ""), h("span", `Last seen ${new Date(d.last_seen * 1000).toLocaleString()}`)),
-            !d.current && action("button.fill", "Sign out", async () => (await send("signOut", { device: d.id }), devices())),
+            !d.current && h("button.fill", { type: "button", onclick: () => shutOut(d) }, "Shut out"),
           ),
         ),
       ),
-      h("p.quiet.small", "Signing a device out stops it syncing until its owner unlocks it with the master password again. It keeps its own encrypted copy."),
     );
   } catch (e) {
     section.replaceChildren(h("p.error", e.message));
   }
+}
+
+const REPLACE = "Also make a new secret key: choose this if a device or an emergency kit was lost or stolen";
+
+function newPassword() {
+  show(
+    "Change the master password",
+    settings,
+    null,
+    h("p", "Everything is encrypted again with new keys. Your other devices stop syncing until you type the new password on them."),
+    form(
+      [
+        password("Master password now"),
+        field("New master password", { type: "password", name: "next", required: true }),
+        field("New master password again", { type: "password", name: "again", required: true }),
+        h("p.quiet.small", "Four or more random words are strong and easy to type. No one can reset it for you. It's checked against lists of stolen passwords: that sends the first 5 digits of its hash, never the password."),
+        h("label.check", h("input", { type: "checkbox", name: "replace" }), REPLACE),
+      ],
+      "Change it",
+      async ({ again, ...values }) => {
+        if (values.next !== again) throw new Error("The two new passwords are different.");
+        await changeKeys(values);
+      },
+    ),
+  );
+}
+
+/// Only new keys do that: a device that has the old ones can always sign in.
+function shutOut(d) {
+  if (!inTab) return open("devices"); // there may be a kit to print
+  show(
+    "Shut out a device",
+    devices,
+    null,
+    h("p", h("strong", d.name), " and your other devices will stop syncing. Each needs your master password before it can start again."),
+    h("p", "It keeps the copy it already has. If someone else has it, also change the passwords that matter most, on the sites themselves."),
+    form(
+      [password(), h("label.check", h("input", { type: "checkbox", name: "replace", checked: true }), REPLACE)],
+      "Shut it out",
+      changeKeys,
+    ),
+  );
+}
+
+async function changeKeys(values) {
+  const next = await send("changeKeys", values);
+  const done = async () => {
+    await show("Done", null, null, h("p", "Everything has new keys. On your other devices, Obscura will ask for your master password", next ? " and the new secret key." : "."), h("div.buttons", h("button.main", { type: "button", onclick: home }, "Done")));
+  };
+  if (!next) return done();
+  kit(next, true, async () => {
+    await send("finishKeys");
+    await done();
+  });
 }
 
 function importer() {

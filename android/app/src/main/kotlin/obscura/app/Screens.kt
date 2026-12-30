@@ -19,6 +19,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -76,7 +77,18 @@ fun Root(model: Model) {
         page is Page.Edit -> EditScreen(model, page.id, back)
         page is Page.ShowKit -> KitScreen(model, page.kit, back)
         page == Page.Settings -> SettingsScreen(model, back, to)
-        page == Page.Devices -> DevicesScreen(model, back)
+        page == Page.Devices -> DevicesScreen(model, back, to)
+        page == Page.NewPassword -> NewPasswordScreen(model, back)
+        page == Page.Renew -> RenewScreen(model, back)
+        page is Page.ShutOut -> ShutOutScreen(model, page.device, back)
+        page is Page.NewKit -> NewKitScreen(model, page.kit, back)
+        page is Page.KeysDone -> Screen("Done", back) {
+            Text("Everything has new keys.")
+            Note(
+                "On your other devices, Obscura will ask for your master password" +
+                    if (page.newKit) " and the new secret key. Destroy the old kit." else "."
+            )
+        }
         page == Page.Import -> ImportScreen(model, back)
         page == Page.AskKit -> PasswordScreen("Emergency kit", "Show it", null, back) {
             val kit = model.keeper.kit(it)
@@ -92,6 +104,10 @@ fun Root(model: Model) {
         }
     }
 }
+
+private const val PASSWORD_NOTE =
+    "Four or more random words are strong and easy to type. No one can reset it for you. It's checked against lists of stolen " +
+    "passwords: that sends the first 5 digits of its hash, never the password."
 
 // ---- setting up ----
 
@@ -119,9 +135,8 @@ private fun CreateScreen(model: Model, back: () -> Unit) {
         Field("Device name", device, { device = it })
         Field("Master password", password, { password = it }, secret = true)
         Field("Master password again", again, { again = it }, secret = true, tag = "Again")
-        Note("At least 12 characters: four or more random words are strong and easy to type. No one can reset it for you.")
+        Note(PASSWORD_NOTE)
         Do("Create account", doing, listOf(server, invite, device, password).all { it.isNotEmpty() }) {
-            if (password.length < 12) throw Problem("The master password needs at least 12 characters.")
             if (password != again) throw Problem("The two passwords are different.")
             model.firstKit = model.keeper.create(server, invite, password, device)
             model.stage = Model.Stage.KIT
@@ -162,12 +177,7 @@ private fun KitScreen(model: Model, kit: Kit, back: (() -> Unit)?) {
     val doing = doing()
     var saved by remember { mutableStateOf(false) }
     Screen("Emergency kit", back) {
-        kit.lines.forEach { (name, value) ->
-            Column {
-                Note(name)
-                SelectionContainer { Text(value, Modifier.testTag("kit $name"), fontFamily = FontFamily.Monospace) }
-            }
-        }
+        KitLines(kit)
         Note("You need this and your master password to use Obscura anywhere new. Without it, your passwords can't be recovered by anyone.")
         TextButton({ print(activity, kit) }) { Text("Print") }
         if (back == null) {
@@ -178,12 +188,110 @@ private fun KitScreen(model: Model, kit: Kit, back: (() -> Unit)?) {
 }
 
 @Composable
-private fun Tick(words: String, on: Boolean, tag: String = "tick", change: (Boolean) -> Unit) = Line(
+private fun KitLines(kit: Kit) = kit.lines.forEach { (name, value) ->
+    Column {
+        Note(name)
+        SelectionContainer { Text(value, Modifier.testTag("kit $name"), fontFamily = FontFamily.Monospace) }
+    }
+}
+
+/** One that replaces another, and only counts once its keys are in use. */
+@Composable
+private fun NewKitScreen(model: Model, kit: Kit, back: () -> Unit) {
+    val activity = LocalActivity.current as Activity
+    val doing = doing()
+    var saved by remember { mutableStateOf(false) }
+    Screen("Your new emergency kit", back) {
+        Wrong(doing.problem)
+        Text("Print this now, or write it down.")
+        Note("Nothing has changed yet: your old kit works until you choose “Use the new keys”, and never after that.")
+        KitLines(kit)
+        TextButton({ print(activity, kit) }) { Text("Print") }
+        Tick("I've printed this or written it down, and put it somewhere safe", saved) { saved = it }
+        Do("Use the new keys", doing, saved) {
+            model.keeper.finishKeys()
+            model.keysChanged(activity, true)
+        }
+    }
+}
+
+@Composable
+private fun Replace(on: Boolean, change: (Boolean) -> Unit) = Tick(
+    "Also make a new secret key", on, "replace",
+    "Choose this if a device or an emergency kit was lost or stolen. You'll get a new kit to print, and your other devices will need it.", change,
+)
+
+@Composable
+private fun NewPasswordScreen(model: Model, back: () -> Unit) {
+    val activity = LocalActivity.current as Activity
+    val doing = doing()
+    var password by remember { mutableStateOf("") }
+    var next by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    var replace by remember { mutableStateOf(false) }
+    Screen("Master password", back) {
+        Wrong(doing.problem)
+        Note("Everything is encrypted again with new keys. Your other devices stop syncing until you type the new password on them.")
+        Field("Master password now", password, { password = it }, secret = true, tag = "Now")
+        Field("New master password", next, { next = it }, secret = true, tag = "Next")
+        Field("New master password again", again, { again = it }, secret = true, tag = "Again")
+        Note(PASSWORD_NOTE)
+        Replace(replace) { replace = it }
+        Do("Change it", doing, password.isNotEmpty() && next.isNotEmpty()) {
+            if (next != again) throw Problem("The two new passwords are different.")
+            model.changeKeys(activity, password, next, replace)
+        }
+    }
+}
+
+/** Only new keys do that: a device that has the old ones can always sign in. */
+@Composable
+private fun ShutOutScreen(model: Model, device: Device, back: () -> Unit) {
+    val activity = LocalActivity.current as Activity
+    val doing = doing()
+    var password by remember { mutableStateOf("") }
+    var replace by remember { mutableStateOf(true) }
+    Screen("Shut out a device", back) {
+        Wrong(doing.problem)
+        Text("${device.name} and your other devices will stop syncing. Each needs your master password before it can start again.")
+        Note("It keeps the copy it already has. If someone else has it, also change the passwords that matter most, on the sites themselves.")
+        Replace(replace) { replace = it }
+        Field("Master password", password, { password = it }, secret = true)
+        Do("Shut it out", doing, password.isNotEmpty()) { model.changeKeys(activity, password, null, replace) }
+    }
+}
+
+/** After the keys were changed on another device. */
+@Composable
+private fun RenewScreen(model: Model, back: () -> Unit) {
+    val activity = LocalActivity.current as Activity
+    val doing = doing()
+    var password by remember { mutableStateOf("") }
+    var secret by remember { mutableStateOf("") }
+    Screen("Sign in again", back) {
+        Wrong(doing.problem)
+        Note("Your master password or emergency kit was changed on another device. What you've changed here and not sent is kept.")
+        Field("Master password, as it is now", password, { password = it }, secret = true, tag = "Master password")
+        Field("Secret key, if there's a new kit", secret, { secret = it }, "OB1-…", mono = true, tag = "Secret key")
+        Do("Continue", doing, password.isNotEmpty()) {
+            model.keeper.renew(password, secret)
+            model.path.clear()
+            model.keeper.keepQuick(activity)
+            model.changed()
+        }
+    }
+}
+
+@Composable
+private fun Tick(words: String, on: Boolean, tag: String = "tick", detail: String = "", change: (Boolean) -> Unit) = Line(
     Modifier.fillMaxWidth().toggleable(on, role = Role.Checkbox, onValueChange = change).testTag(tag),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     Checkbox(on, null, Modifier.padding(end = 12.dp))
-    Text(words)
+    Column {
+        Text(words)
+        if (detail.isNotEmpty()) Note(detail)
+    }
 }
 
 private fun print(activity: Activity, kit: Kit) {
@@ -211,7 +319,8 @@ private fun HomeScreen(model: Model, to: (Page) -> Unit) {
         TextButton({ to(Page.Settings) }) { Text("Settings") }
         TextButton({ to(Page.Edit(null)) }) { Text("Add") }
     }) {
-        StatusNote(model)
+        StatusNote(model, to)
+        model.newcomers.forEach { Newcomer(model, it, to) }
         Field("Search", model.search, { model.search = it })
         if (model.rows.isEmpty()) {
             Note(if (model.search.isEmpty()) "Nothing here yet. Add a login, or import from Bitwarden or 2FAS in Settings." else "Nothing matches.")
@@ -220,10 +329,30 @@ private fun HomeScreen(model: Model, to: (Page) -> Unit) {
     }
 }
 
+/** Someone with the kit and the master password. Usually the person. */
 @Composable
-private fun StatusNote(model: Model) {
+private fun Newcomer(model: Model, device: Device, to: (Page) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val doing = doing()
+    Column(Modifier.fillMaxWidth().background(colors.tertiaryContainer, RoundedCornerShape(12.dp)).padding(12.dp).testTag("newcomer")) {
+        Text(
+            "${device.name} signed in to your account ${time(device.signedIn * 1000)}. Was that you?",
+            color = colors.onTertiaryContainer, style = MaterialTheme.typography.bodyMedium,
+        )
+        Wrong(doing.problem)
+        Between {
+            TextButton({ doing.run { model.keeper.know(device.id); model.reload() } }) { Text("Yes") }
+            TextButton({ to(Page.ShutOut(device)) }) { Text("No, shut it out") }
+        }
+    }
+}
+
+@Composable
+private fun StatusNote(model: Model, to: (Page) -> Unit) {
     val status = model.status
     val words = when {
+        status.changed ->
+            "Your master password or emergency kit was changed on another device, so this one has stopped syncing. Tap to continue."
         !status.online -> {
             val from = status.at?.let { " from ${time(it)}" } ?: ""
             val waiting = when (model.unsent) {
@@ -239,7 +368,8 @@ private fun StatusNote(model: Model) {
     }
     val colors = MaterialTheme.colorScheme
     Text(
-        words, Modifier.fillMaxWidth().background(colors.tertiaryContainer, RoundedCornerShape(12.dp)).padding(12.dp).testTag("status"),
+        words, Modifier.fillMaxWidth().background(colors.tertiaryContainer, RoundedCornerShape(12.dp))
+            .clickable(status.changed) { to(Page.Renew) }.padding(12.dp).testTag("status"),
         color = colors.onTertiaryContainer, style = MaterialTheme.typography.bodyMedium,
     )
 }
@@ -276,7 +406,7 @@ private fun ItemScreen(model: Model, id: String, back: () -> Unit, to: (Page) ->
         if (it.places.isNotEmpty()) Heading("Used for")
         it.places.forEach { p -> describe(p).let { (name, detail) -> Two(name, detail) } }
         if (it.passkeys.isNotEmpty()) Heading("Passkeys")
-        it.passkeys.forEach { p -> Two(p.optString("rp_id"), p.optString("user_name")) }
+        it.passkeys.forEach { p -> Two(p.optString("rp_id"), p.optString("user_name") + if (p.isNull("replaced")) "" else " (older)") }
         if (it.fields.isNotEmpty()) Heading("More")
         it.fields.forEach { f -> Value(model, f.optString("name"), f.optString("value"), f.optBoolean("hidden")) }
         if (it.notes.isNotEmpty()) {
@@ -385,7 +515,7 @@ private fun EditScreen(model: Model, id: String?, back: () -> Unit) {
             Removable("One-time code", t.optString("issuer")) { set { totp = totp.filterIndexed { n, _ -> n != i } } }
         }
         it.passkeys.forEachIndexed { i, p ->
-            Removable("Passkey", p.optString("rp_id")) { set { passkeys = passkeys.filterIndexed { n, _ -> n != i } } }
+            Removable(if (p.isNull("replaced")) "Passkey" else "Older passkey", p.optString("rp_id")) { set { passkeys = passkeys.filterIndexed { n, _ -> n != i } } }
         }
         Field("Add code", secret, { new -> secret = new }, "Secret or otpauth://", mono = true)
 
@@ -459,6 +589,7 @@ private fun SettingsScreen(model: Model, back: () -> Unit, to: (Page) -> Unit) {
         Note("In Chrome, also choose Settings, Autofill services, Autofill using another service.")
         HorizontalDivider()
         Choose("Import from Bitwarden or 2FAS", "") { to(Page.Import) }
+        Choose("Change the master password", "") { to(Page.NewPassword) }
         Choose("Devices signed in", "") { to(Page.Devices) }
         Choose("Show the emergency kit", "") { to(Page.AskKit) }
         HorizontalDivider()
@@ -469,7 +600,7 @@ private fun SettingsScreen(model: Model, back: () -> Unit, to: (Page) -> Unit) {
 }
 
 @Composable
-private fun DevicesScreen(model: Model, back: () -> Unit) {
+private fun DevicesScreen(model: Model, back: () -> Unit, to: (Page) -> Unit) {
     var devices by remember { mutableStateOf(emptyList<Device>()) }
     val doing = doing()
     LaunchedEffect(Unit) { doing.run { devices = model.keeper.devices() } }
@@ -480,16 +611,8 @@ private fun DevicesScreen(model: Model, back: () -> Unit) {
                 Column(Modifier.weight(1f)) {
                     Two(if (device.current) "${device.name} (this one)" else device.name, "Last seen ${time(device.seen * 1000)}")
                 }
-                if (!device.current) TextButton({
-                    doing.run {
-                        model.keeper.signOut(device.id)
-                        devices = model.keeper.devices()
-                    }
-                }, enabled = !doing.busy) { Text("Sign out") }
+                if (!device.current) TextButton({ to(Page.ShutOut(device)) }) { Text("Shut out") }
             }
-        }
-        if (devices.isNotEmpty()) {
-            Note("Signing a device out stops it syncing until its owner unlocks it again. It keeps its own encrypted copy.")
         }
     }
 }

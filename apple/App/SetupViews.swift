@@ -24,6 +24,8 @@ struct WelcomeView: View {
     }
 }
 
+let passwordNote = "Four or more random words are strong and easy to type. No one can reset it for you. It's checked against lists of stolen passwords: that sends the first 5 digits of its hash, never the password."
+
 /// A field for things autocorrect would ruin.
 struct ExactField: View {
     var name: String
@@ -62,10 +64,9 @@ struct CreateView: View {
                 SecureField("Master password", text: $password).textContentType(.oneTimeCode).accessibilityIdentifier("Master password")
                 SecureField("Master password again", text: $again).textContentType(.oneTimeCode).accessibilityIdentifier("Again")
             } footer: {
-                Text("At least 12 characters: four or more random words are strong and easy to type. No one can reset it for you.")
+                Text(passwordNote)
             }
             TaskButton("Create account", problem: $problem) {
-                guard password.count >= 12 else { throw Problem("The master password needs at least 12 characters.") }
                 guard password == again else { throw Problem("The two passwords are different.") }
                 model.created(try await model.keeper.create(server: server, invite: invite, password: password, device: device))
             }
@@ -117,14 +118,10 @@ struct KitView: View {
     var first = false
     @State private var saved = false
 
-    private var lines: [(String, String)] {
-        [("Server", kit.server), ("Account id", kit.account), ("Secret key", kit.secret_key)]
-    }
-
     var body: some View {
         Form {
             Section {
-                ForEach(lines, id: \.0) { name, value in
+                ForEach(kit.lines, id: \.0) { name, value in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(name).font(.subheadline).foregroundStyle(.secondary)
                         Text(value).monospaced().textSelection(.enabled).accessibilityIdentifier("kit \(name)")
@@ -144,7 +141,50 @@ struct KitView: View {
         .navigationTitle("Emergency kit")
     }
 
-    private func printKit() {
+    private func printKit() { kit.print() }
+}
+
+/// One that replaces another, and only counts once its keys are in use.
+struct NewKitView: View {
+    @Environment(Model.self) private var model
+    var kit: Kit
+    @State private var saved = false
+    @State private var problem: String?
+
+    var body: some View {
+        Form {
+            ProblemRow(problem: problem)
+            Section {
+                ForEach(kit.lines, id: \.0) { name, value in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(name).font(.subheadline).foregroundStyle(.secondary)
+                        Text(value).monospaced().textSelection(.enabled).accessibilityIdentifier("kit \(name)")
+                    }
+                }
+            } header: {
+                Text("Print this now")
+            } footer: {
+                Text("Nothing has changed yet: your old kit works until you choose “Use the new keys”, and never after that.")
+            }
+            Section {
+                Button("Print", systemImage: "printer") { kit.print() }
+                Toggle("I've printed this or written it down, and put it somewhere safe", isOn: $saved)
+                TaskButton("Use the new keys", problem: $problem) {
+                    try await model.keeper.finishKeys()
+                    await model.keysChanged(true)
+                }
+                .disabled(!saved)
+            }
+        }
+        .navigationTitle("Your new emergency kit")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+extension Kit {
+    var lines: [(String, String)] { [("Server", server), ("Account id", account), ("Secret key", secret_key)] }
+
+    @MainActor func print() {
         let rows = lines.map { "<p>\($0.0)<br><b style='font-family:monospace'>\($0.1)</b></p>" }.joined()
         let page = UIMarkupTextPrintFormatter(markupText: """
             <h1>Obscura emergency kit</h1>\(rows)<p>Master password (by hand, if you wish)<br><br>______________________________</p>

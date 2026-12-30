@@ -11,6 +11,7 @@ pub mod kdf;
 pub mod matching;
 pub mod passkey;
 pub mod secret;
+pub mod strength;
 pub mod totp;
 pub mod vault;
 
@@ -36,6 +37,18 @@ pub enum Error {
     Signature,
     #[error("this site may not use that passkey")]
     RelyingParty,
+    #[error(
+        "that master password is too easy to guess: use four or more random words, or 16 random characters"
+    )]
+    WeakPassword,
+    #[error(
+        "that master password is in lists of stolen passwords, so it's among the first anyone would try: choose another"
+    )]
+    BreachedPassword,
+    #[error(
+        "couldn't check that password against lists of stolen ones: this needs the internet, so try again when you're online"
+    )]
+    BreachCheck,
     #[error("invalid {0}")]
     Invalid(&'static str),
 }

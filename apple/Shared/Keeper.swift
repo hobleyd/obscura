@@ -44,6 +44,8 @@ struct SyncStatus: Equatable, Sendable {
     var at: Date?
     var problem: String?
     var conflict = false
+    /// The keys were changed on another device: `renew`.
+    var changed = false
 }
 
 /// The vault on this device. The app and the AutoFill extension each have one,
@@ -58,6 +60,10 @@ actor Keeper {
     private var seen: Data?
     private(set) var status = SyncStatus()
     private var syncing: Task<Void, Never>?
+    /// New keys waiting for their kit to be printed, and the password for them.
+    private var planned: (plan: String, password: String, secretKey: String)?
+    /// The keys are being changed, which a sync would upset.
+    private var changing = false
 
     init(folder: URL, secrets: any Secrets) {
         file = folder.appending(path: "profile.json")
@@ -106,7 +112,13 @@ actor Keeper {
         let data = try Data(contentsOf: file)
         if data == seen { return false }
         guard let secret = try secrets.secretKey() else { throw Problem("The secret key is missing from the keychain.") }
-        self.vault = try Vault.resume(profile: String(decoding: data, as: UTF8.self), secretKey: secret, session: vault.session())
+        do {
+            self.vault = try Vault.resume(profile: String(decoding: data, as: UTF8.self), secretKey: secret, session: vault.session())
+        } catch {
+            // The other process changed the keys: these open nothing now.
+            lock()
+            throw Problem.locked
+        }
         seen = data
         return true
     }
@@ -143,7 +155,8 @@ actor Keeper {
     func create(server: String, invite: String, password: String, device: String) async throws -> Kit {
         guard !isSetUp else { throw Problem("This device is already set up.") }
         let server = try origin(server: server)
-        let made = try Vault.create(server: server, invite: invite, password: password, device: device)
+        let made = try Vault.create(
+            server: server, invite: invite, password: password, breaches: try await Self.breaches(password), device: device)
         _ = try await Server.send("POST", server, "/register", body: made.register())
         try adopt(made)
         return try decode(made.kit())
@@ -167,9 +180,19 @@ actor Keeper {
         return session["token"]?.text ?? ""
     }
 
-    private func adopt(_ new: Vault) throws {
-        try secrets.keep(secretKey: new.parts().secretKey)
-        try locked { try write(new) }
+    /// What's known of a new master password from lists of stolen ones. Rust
+    /// refuses a weak one first, reads the answer, and won't go on without it.
+    private static func breaches(_ password: String) async throws -> String {
+        await Server.breaches(try breachQuery(password: password))
+    }
+
+    /// `instead` is what the file must still hold, if this replaces it.
+    private func adopt(_ new: Vault, instead old: Data? = nil) throws {
+        try locked {
+            if let old, try Data(contentsOf: file) != old { throw Problem("The vault changed meanwhile. Try again.") }
+            try secrets.keep(secretKey: new.parts().secretKey)
+            try write(new)
+        }
         opened(new)
         status = SyncStatus(at: Date())
     }
@@ -188,12 +211,101 @@ actor Keeper {
         return (data, String(decoding: data, as: UTF8.self), secret)
     }
 
-    func unlock(password: String) throws {
+    func unlock(password: String) async throws {
         let (data, profile, secret) = try stored()
-        let vault = try Vault.unlock(profile: profile, secretKey: secret, password: password)
-        seen = data
-        opened(vault)
+        do {
+            let vault = try Vault.unlock(profile: profile, secretKey: secret, password: password)
+            seen = data
+            opened(vault)
+        } catch {
+            // Wrong, or right but changed on another device since this one looked.
+            do {
+                guard try await renew(password: password, patience: 4) else { throw error }
+            } catch is ServerError {
+                throw error
+            }
+        }
     }
+
+    // ---- new keys ----
+
+    /// Catches up with keys changed on another device; `secretKey` is empty
+    /// unless there's a new kit. False if they haven't changed.
+    func renew(password: String, secretKey: String = "", patience: Double = 15) async throws -> Bool {
+        let (data, profile, secret) = try stored()
+        let known = try JSON(parsing: profile)
+        let server = known["server"]?.text ?? ""
+        let account = try checkId(id: known["record"]?["account"]?.text ?? "")
+        let record = try await Server.send("GET", server, "/accounts/\(account)", patience: patience)
+        if try sameRecord(profile: profile, record: record) { return false }
+        let join: Join
+        do {
+            join = try Join.renew(profile: profile, secretKey: secret, record: record, newSecretKey: secretKey, password: password)
+        } catch {
+            throw secretKey.isEmpty ? Problem.changed : error
+        }
+        let challenge = try await Server.send("POST", server, "/challenge", body: join.challenge())
+        let token = try await Self.token(server, join.signIn(challenge: challenge))
+        let joined = try join.finish(vaults: await Server.send("GET", server, "/vaults", token: token), token: token)
+        _ = try joined.apply(contents: await Server.send("GET", server, "/vaults/\(joined.vault())?since=0", token: token))
+        try adopt(joined, instead: data)
+        return true
+    }
+
+    /// Makes new keys: for a new master password, or to shut out other devices.
+    /// With a new secret key nothing changes until `finishKeys`: gives its kit.
+    func changeKeys(password: String, next: String? = nil, replace: Bool) async throws -> Kit? {
+        try checkPassword(password)
+        let wanted = next ?? password
+        let breaches = wanted == password ? "" : try await Self.breaches(wanted)
+        let plan = try read { try $0.plan(current: password, new: wanted, breaches: breaches, newSecretKey: replace) }
+        let kit: Kit = try read { try decode($0.plannedKit(plan: plan)) }
+        planned = (plan, wanted, replace ? kit.secret_key : "")
+        if replace { return kit }
+        try await finishKeys()
+        return nil
+    }
+
+    func finishKeys() async throws {
+        guard let (plan, password, secretKey) = planned else {
+            throw Problem("Obscura locked meanwhile, so nothing was changed. Start again, and throw away the kit you just printed.")
+        }
+        guard !changing else { return }
+        var tries = 0
+        while true {
+            await sync()
+            guard status.online else { throw ServerError(status: 0, code: "unreachable") }
+            if status.changed { throw Problem.changed }
+            if let problem = status.problem { throw Problem(problem) }
+            changing = true
+            defer { changing = false }
+            let server = try read { (try decode($0.kit()) as Kit).server }
+            let challenge = try await Server.send("POST", server, "/challenge", body: read { $0.challenge() })
+            do {
+                _ = try await authorised("PUT", "/account", body: read { try $0.rotate(plan: plan, challenge: challenge) })
+                break
+            } catch let e as ServerError where e.status == 409 && tries < 5 {
+                tries += 1 // another device got in first
+            }
+        }
+        planned = nil
+        do {
+            try change { vault, _ in
+                try vault.rotated()
+                try secrets.keep(secretKey: vault.parts().secretKey)
+            }
+            if let vault { opened(vault) }
+        } catch {
+            // It's done, though, so this device can come back like any other. If
+            // it locked meanwhile, that's when it's next unlocked.
+            guard vault != nil else { throw Problem.locked }
+            guard try await renew(password: password, secretKey: secretKey) else { throw error }
+        }
+    }
+
+    /// Devices that have signed in and not been vouched for.
+    func newcomers() throws -> [Device] { try read { try decode($0.newDevices()) } }
+    func know(_ device: String) throws { try change { vault, _ in try vault.knowDevice(id: device) } }
 
     /// False if the password is needed instead.
     func unlockQuickly() async throws -> Bool {
@@ -203,7 +315,11 @@ actor Keeper {
             return false
         }
         let (data, profile, secret) = try stored()
-        vault = try Vault.resume(profile: profile, secretKey: secret, session: quick.session)
+        guard let resumed = try? Vault.resume(profile: profile, secretKey: secret, session: quick.session) else {
+            secrets.forgetQuickUnlock() // from before the keys changed
+            return false
+        }
+        vault = resumed
         seen = data
         return true
     }
@@ -211,6 +327,7 @@ actor Keeper {
     func lock() {
         vault = nil
         seen = nil
+        planned = nil
     }
 
     func checkPassword(_ password: String) throws {
@@ -305,19 +422,25 @@ actor Keeper {
         }
         // The session has run out, or this device was signed out.
         let challenge = try await Server.send("POST", server, "/challenge", body: read { $0.challenge() })
-        let fresh = try await Self.token(server, read { try $0.signIn(challenge: challenge) })
+        let fresh: String
+        do {
+            fresh = try await Self.token(server, read { try $0.signIn(challenge: challenge) })
+        } catch let e as ServerError where e.code == "sign_in_failed" {
+            let account = try read { (try decode($0.kit()) as Kit).account }
+            let record = try await Server.send("GET", server, "/accounts/\(checkId(id: account))")
+            throw try read { try $0.isCurrent(record: record) } ? e : Problem.changed
+        }
         try change { vault, _ in vault.setToken(token: fresh) }
         return try await Server.send(method, server, path, body: body, token: fresh)
     }
 
     func devices() async throws -> [Device] { try decode(await authorised("GET", "/devices")) }
-    func signOut(_ device: String) async throws { _ = try await authorised("DELETE", "/devices/\(try checkId(id: device))") }
 
     /// One at a time; a second caller waits for the first and then goes again,
     /// in case its change came too late.
     func sync() async {
         while let running = syncing { await running.value }
-        guard vault != nil else { return }
+        guard vault != nil, !changing else { return }
         let task = Task { await syncOnce() }
         syncing = task
         await task.value
@@ -352,6 +475,10 @@ actor Keeper {
                     return true
                 }
             }
+            let devices = try await authorised("GET", "/devices")
+            _ = try change { vault, _ in try vault.sawDevices(devices: devices) }
+        } catch Problem.changed {
+            next.changed = true
         } catch {
             guard vault != nil else { return }
             let offline = (error as? ServerError)?.offline ?? false
