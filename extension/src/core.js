@@ -392,6 +392,20 @@ export const commands = {
     return saved;
   },
 
+  folders: () => JSON.parse(need().folders()),
+
+  async file({ ids, folder }) {
+    need().file(JSON.stringify(ids), folder, now());
+    await keep();
+    sync();
+  },
+
+  async renameFolder({ from, to }) {
+    need().rename_folder(from, to, now());
+    await keep();
+    sync();
+  },
+
   async delete({ id }) {
     need().delete(id);
     await keep();

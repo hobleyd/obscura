@@ -251,6 +251,9 @@ impl Obscura {
     pub fn get(&self, id: &str) -> Outcome<String> {
         let item = self.client.get(uuid(id)?).ok_or_else(|| Failure::new("no such item"))?;
         let mut value = serde_json::to_value(item)?;
+        if !item.folder.is_empty() {
+            value["folder"] = self.client.folder_of(item).into();
+        }
         for passkey in value["passkeys"].as_array_mut().into_iter().flatten() {
             passkey.as_object_mut().map(|p| p.remove("private_key"));
         }
@@ -278,6 +281,30 @@ impl Obscura {
 
     pub fn delete(&mut self, id: &str) -> Outcome<()> {
         Ok(self.client.delete(uuid(id)?)?)
+    }
+
+    /// Folders in use, by name, then some to start with, whose `count` is 0.
+    pub fn folders(&self) -> Outcome<String> {
+        let mut folders = self.client.folders();
+        for name in ["Banking", "Home", "Shopping", "Social", "Work"] {
+            if !folders.iter().any(|(used, _)| used.eq_ignore_ascii_case(name)) {
+                folders.push((name.into(), 0));
+            }
+        }
+        let folders: Vec<Value> =
+            folders.iter().map(|(name, count)| json!({ "name": name, "count": count })).collect();
+        to_json(&folders)
+    }
+
+    /// `ids` is a JSON list. An empty `folder` takes them out of theirs.
+    pub fn file(&mut self, ids: &str, folder: &str, now: u64) -> Outcome<()> {
+        let ids = from_json::<Vec<String>>(ids)?.iter().map(|id| uuid(id)).collect::<Outcome<Vec<_>>>()?;
+        Ok(self.client.file(&ids, folder, now)?)
+    }
+
+    /// An empty `to` takes the folder away and keeps what was in it.
+    pub fn rename_folder(&mut self, from: &str, to: &str, now: u64) -> Outcome<()> {
+        Ok(self.client.rename_folder(from, to, now)?)
     }
 
     pub fn is_for(&self, id: &str, at: &str) -> Outcome<bool> {

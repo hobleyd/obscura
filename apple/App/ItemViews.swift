@@ -25,6 +25,7 @@ struct ItemView: View {
             if !item.username.isEmpty { ValueRow(name: "Username", value: item.username) }
             if !item.password.isEmpty { ValueRow(name: "Password", value: item.password, secret: true) }
             if !item.totp.isEmpty { CodesView(id: id) }
+            if !item.folder.isEmpty { LabeledContent("Folder", value: item.folder) }
         }
         if !item.places.isEmpty {
             Section("Used for") { ForEach(item.places, id: \.self) { PlaceLabel(place: $0) } }
@@ -193,6 +194,7 @@ struct EditView: View {
             ExactField(name: "Password", text: item.password).monospaced()
             Button("Generate a new password") { item.wrappedValue.password = generate(length: 20, symbols: true) }
         }
+        Section { FolderPicker(folder: item.folder) }
         Section {
             ForEach(item.wrappedValue.places, id: \.self) { PlaceLabel(place: $0) }
                 .onDelete { item.wrappedValue.places.remove(atOffsets: $0) }

@@ -8,8 +8,21 @@ struct HomeView: View {
         List {
             StatusRow()
             ForEach(model.newcomers) { NewcomerRow(device: $0) }
-            ForEach(model.rows) { row in
-                NavigationLink(value: Page.item(row.id)) { RowLabel(row: row) }
+            if model.search.isEmpty {
+                let folders = model.folders
+                if !folders.isEmpty {
+                    Section("Folders") {
+                        ForEach(folders, id: \.name) { folder in
+                            NavigationLink(value: Page.folder(folder.name)) {
+                                Label(folder.name, systemImage: "folder").badge(folder.rows.count)
+                            }
+                        }
+                    }
+                }
+                let loose = model.rows.filter(\.folder.isEmpty)
+                if !loose.isEmpty { Section(folders.isEmpty ? "" : "No folder") { RowLinks(rows: loose) } }
+            } else {
+                RowLinks(rows: model.rows)
             }
         }
         .overlay {
@@ -30,6 +43,11 @@ struct HomeView: View {
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button("Settings", systemImage: "gearshape") { model.path.append(.settings) }
+            }
+            if !model.rows.isEmpty {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Organise", systemImage: "folder.badge.gearshape") { model.path.append(.organise) }
+                }
             }
             ToolbarItem(placement: .primaryAction) {
                 Button("Add", systemImage: "plus") { model.path.append(.edit(nil)) }
@@ -52,6 +70,8 @@ struct HomeView: View {
             case .newKit(let kit): NewKitView(kit: kit)
             case .keysChanged(let newKit): KeysChangedView(newKit: newKit)
             case .renew: RenewView()
+            case .folder(let name): FolderView(name: name)
+            case .organise: OrganiseView()
             case .remove: PasswordView(
                 title: "Remove from this device", button: "Remove", role: .destructive,
                 note: "Your account and other devices aren't affected. You'll need your emergency kit to add this device again. Changes that haven't been sent will be lost."

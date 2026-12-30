@@ -35,6 +35,8 @@ sealed interface Page {
     data class KeysDone(val newKit: Boolean) : Page
     data object NewPassword : Page
     data object Renew : Page
+    data class Folder(val name: String) : Page
+    data object Organise : Page
     data object Settings : Page
     data object Devices : Page
     data object Import : Page

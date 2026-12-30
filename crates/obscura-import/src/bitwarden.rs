@@ -18,6 +18,7 @@ use obscura_core::{
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use zeroize::Zeroizing;
 
 #[derive(Deserialize)]
@@ -32,7 +33,14 @@ struct Export {
     kdf_memory: Option<u32>,
     kdf_parallelism: Option<u32>,
     data: String,
+    folders: Option<Vec<Folder>>,
     items: Vec<Entry>,
+}
+
+#[derive(Deserialize)]
+struct Folder {
+    id: String,
+    name: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -41,6 +49,7 @@ struct Entry {
     #[serde(rename = "type")]
     kind: u32,
     name: Option<String>,
+    folder_id: Option<String>,
     notes: Option<SecretString>,
     login: Option<Login>,
     fields: Option<Vec<CustomField>>,
@@ -110,7 +119,16 @@ pub fn read(file: &[u8], password: Option<&str>) -> Result<(Vec<Item>, Vec<Notic
         Some(false) => {}
     }
     let mut notices = Vec::new();
-    let items = export.items.into_iter().map(|e| convert(e, &mut notices)).collect();
+    let folders: HashMap<String, String> =
+        export.folders.unwrap_or_default().into_iter().filter_map(|f| Some((f.id, f.name?))).collect();
+    let items = export
+        .items
+        .into_iter()
+        .map(|e| {
+            let folder = e.folder_id.as_ref().and_then(|id| folders.get(id)).cloned().unwrap_or_default();
+            Item { folder, ..convert(e, &mut notices) }
+        })
+        .collect();
     Ok((items, notices))
 }
 
@@ -409,6 +427,14 @@ mod tests {
             assert_eq!(read(file.as_bytes(), Some("no")).unwrap_err(), Error::Decrypt);
             assert_eq!(read(file.as_bytes(), None).unwrap_err(), Error::PasswordNeeded);
         }
+    }
+
+    #[test]
+    fn folders_come_too() {
+        let file = br#"{"encrypted":false,"folders":[{"id":"a","name":"Work"}],"items":[
+            {"type":1,"name":"In","folderId":"a"},{"type":1,"name":"Out","folderId":null},{"type":1,"name":"Lost","folderId":"b"}]}"#;
+        let folders: Vec<String> = read(file, None).unwrap().0.into_iter().map(|i| i.folder).collect();
+        assert_eq!(folders, ["Work", "", ""]);
     }
 
     #[test]

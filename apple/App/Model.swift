@@ -9,6 +9,7 @@ enum Page: Hashable {
     case kit(Kit)
     case newKit(Kit)
     case shutOut(Device)
+    case folder(String), organise
 }
 
 extension Kit: Hashable {
@@ -93,6 +94,13 @@ final class Model {
     }
 
     // ---- contents ----
+
+    /// By name. Only right while nothing is being searched for.
+    var folders: [(name: String, rows: [Row])] {
+        Dictionary(grouping: rows.filter { !$0.folder.isEmpty }, by: \.folder)
+            .map { ($0.key, $0.value) }
+            .sorted { $0.0.localizedStandardCompare($1.0) == .orderedAscending }
+    }
 
     func reload() async {
         // The AutoFill extension may have changed things too.

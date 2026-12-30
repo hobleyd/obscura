@@ -119,8 +119,24 @@ final class ObscuraUITests: XCTestCase {
         try passkeyInSafari()
         try passwordInSafari()
         lockAndUnlock()
+        useFolders()
         changePassword()
         lockAndUnlock()
+    }
+
+    private func useFolders() {
+        tap(app.buttons["Organise"])
+        tap(app.staticTexts["Plain site"])
+        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Folder'")).firstMatch)
+        tap(app.buttons["Shopping"])
+        picture("11 organise")
+        tap(app.buttons["Move 1 to Shopping"])
+        XCTAssert(app.staticTexts["Tick what belongs together, then choose its folder."].waitForExistence(timeout: 10))
+        tap(app.navigationBars.buttons.firstMatch)
+        tap(app.staticTexts["Shopping"])
+        XCTAssert(app.staticTexts["Plain site"].waitForExistence(timeout: 5), "it isn't in the folder")
+        picture("11 folder")
+        tap(app.navigationBars.buttons.firstMatch)
     }
 
     private func changePassword() {

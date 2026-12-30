@@ -288,6 +288,22 @@ def flow(browser, server, site):
       (await line("Imported")).querySelector("button").click(); await says("One-time code, changes in");
       await press("‹ Back"); await line("Imported");""", json.dumps(codes))
 
+    step("put things in folders")
+    ui(popup, """await press("Organise"); const tick = async (name) => (await wait(() => [...document.querySelectorAll("label.check")].find((l) => l.innerText.startsWith(name)), name)).querySelector("input").click();
+      const pick = document.querySelector('[aria-label="Folder"]'); const choose = (text) => { const p = document.querySelector('[aria-label="Folder"]'); p.value = [...p.options].find((o) => o.text === text).value; p.onchange(); };
+      await tick("Imposter"); await tick("Imported"); choose("Shopping"); await press("Move"); await says("Moved 2");
+      await tick("Test site"); choose("New folder…"); await press("Move"); await says("Give the new folder a name");
+      document.querySelector('[aria-label^="New folder"]').value = "Work"; await press("Move"); await says("Moved 1");""")
+    shot(popup, "13-organise")
+    ui(popup, """await press("‹ Back"); const box = await wait(() => [...document.querySelectorAll("details")].find((d) => d.innerText.startsWith("Shopping 2")), "Shopping");
+      if (box.open) throw new Error("open already"); box.querySelector("summary").click(); (await line("Imposter")).querySelector(".open").click();
+      await says("Shopping"); await press("Edit"); await button("Save"); type("notes", "n"); await press("Save"); await button("Edit"); await says("Shopping"); await press("‹ Back");
+      await wait(() => [...document.querySelectorAll("details")].find((d) => d.innerText.startsWith("Shopping 2") && d.open), "it still open");""")
+    shot(popup, "14-folders")
+    ui(popup, """await press("Organise"); (await wait(() => [...document.querySelectorAll(".group")].find((g) => g.innerText.includes("Shopping")), "its heading")).querySelector("button").click();
+      await button("Remove this folder"); type("to", "Shops"); await press("Rename"); await says("Shops"); await press("‹ Back"); await says("Shops 2");
+      const search = document.querySelector("[type=search]"); search.value = "shops"; search.oninput(); await wait(() => !document.querySelector("details") && document.querySelectorAll(".list li").length === 2, "both found by folder");""")
+
     step("remove it, and add it back with the kit")
     ui(popup, "await press('Settings'); await press('Remove from this browser'); await says('Your account and other devices'); type('password', args[0]); await press('Remove');", PASSWORD)
     left = "const ext = globalThis.browser ?? chrome; return JSON.stringify([(await ext.storage.local.get()).profile ?? null, (await ext.storage.session.get()).session ?? null])"
@@ -295,7 +311,7 @@ def flow(browser, server, site):
     browser.goto(popup, browser.base + "popup.html?view=start")
     ui(popup, """await press("I already use Obscura"); await button("Add this browser");
       type("server", args[0]); type("account", args[1]); type("secret", args[2]); type("password", args[3]);
-      await press("Add this browser"); await line("Made offline"); await line("Imported");
+      await press("Add this browser"); await line("Made offline"); await says("Shops 2");
       await press("Settings"); await press("Devices signed in"); await says("(this one)"); await button("Shut out");""", *kit, PASSWORD)
     shot(popup, "8-devices")
 

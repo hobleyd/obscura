@@ -88,6 +88,7 @@ struct Item: Hashable, Sendable {
     private func text(_ key: String) -> String { json[key]?.text ?? "" }
 
     var title: String { get { text("title") } set { json["title"] = .string(newValue) } }
+    var folder: String { get { text("folder") } set { json["folder"] = .string(newValue) } }
     var username: String { get { text("username") } set { json["username"] = .string(newValue) } }
     var password: String { get { text("password") } set { json["password"] = .string(newValue) } }
     var notes: String { get { text("notes") } set { json["notes"] = .string(newValue) } }
@@ -116,6 +117,7 @@ struct Row: Codable, Identifiable, Hashable, Sendable {
     var id: String
     var title: String
     var username: String
+    var folder: String
     /// 2 belongs here, 1 needs confirming, 0 doesn't.
     var matches: Int
     var password: Bool
@@ -126,6 +128,12 @@ struct Row: Codable, Identifiable, Hashable, Sendable {
     var detail: String {
         !username.isEmpty ? username : passkey ? "Passkey" : totp ? "One-time code" : "No username"
     }
+}
+
+/// `count` is 0 for one that's only a suggestion.
+struct Folder: Codable, Hashable, Sendable {
+    var name: String
+    var count: Int
 }
 
 struct Code: Codable, Hashable, Sendable {

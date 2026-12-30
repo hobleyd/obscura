@@ -212,6 +212,18 @@ impl Vault {
         Ok(self.lock().delete(id)?)
     }
 
+    pub fn folders(&self) -> Outcome<String> {
+        Ok(self.lock().folders()?)
+    }
+
+    pub fn file(&self, ids: &str, folder: &str, now: u64) -> Outcome<()> {
+        Ok(self.lock().file(ids, folder, now)?)
+    }
+
+    pub fn rename_folder(&self, from: &str, to: &str, now: u64) -> Outcome<()> {
+        Ok(self.lock().rename_folder(from, to, now)?)
+    }
+
     pub fn is_for(&self, id: &str, at: &str) -> Outcome<bool> {
         Ok(self.lock().is_for(id, at)?)
     }

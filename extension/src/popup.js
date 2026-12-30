@@ -222,6 +222,114 @@ async function lock() {
   unlock();
 }
 
+// ---- folders ----
+
+const LOOSE = "No folder";
+const opened = new Set([LOOSE]); // while this page is
+
+/// [name, rows] by name, those in no folder last.
+function byFolder(rows) {
+  const groups = Map.groupBy(rows, (row) => row.folder);
+  const names = [...groups.keys()].filter(Boolean).sort((a, b) => a.localeCompare(b));
+  return [...names, ...(groups.has("") ? [""] : [])].map((name) => [name || LOOSE, groups.get(name)]);
+}
+
+/// Chooses a folder, or names a new one. `value` is what was chosen.
+async function folderField(current = "") {
+  const names = (await send("folders")).map((f) => f.name);
+  const fresh = h("input", { placeholder: "New folder's name", ariaLabel: "New folder's name", autocomplete: "off", hidden: true });
+  const pick = h(
+    "select",
+    { ariaLabel: "Folder" },
+    h("option", { value: "none" }, LOOSE),
+    names.map((name, i) => h("option", { value: String(i), selected: name === current }, name)),
+    h("option", { value: "new" }, "New folder…"),
+  );
+  pick.onchange = () => {
+    fresh.hidden = pick.value !== "new";
+    if (!fresh.hidden) fresh.focus();
+  };
+  return {
+    parts: [h("label", "Folder", pick), fresh],
+    get value() {
+      if (pick.value !== "new") return pick.value === "none" ? "" : names[pick.value];
+      if (!fresh.value.trim()) throw new Error("Give the new folder a name.");
+      return fresh.value;
+    },
+  };
+}
+
+/// Many at once.
+async function organise() {
+  const { rows } = await send("list", { search: "" });
+  const folder = await folderField();
+  const groups = byFolder(rows);
+  if (groups.at(-1)?.[0] === LOOSE) groups.unshift(groups.pop()); // what's left to do
+  const boxes = [];
+  const lists = groups.map(([name, inside]) => {
+    const mine = inside.map((row) => {
+      const box = h("input", { type: "checkbox", value: row.id });
+      const text = `${row.title} ${row.username} ${row.folder}`.toLowerCase();
+      return { box, text, line: h("label.check", box, h("span", row.title || "Untitled", " ", h("span.quiet.small", row.username))) };
+    });
+    boxes.push(...mine);
+    const all = h("input", { type: "checkbox", ariaLabel: `All in ${name}` });
+    // Only those showing, or a search would move what can't be seen.
+    all.onchange = () => mine.forEach(({ box, line }) => line.hidden || (box.checked = all.checked));
+    return h(
+      "div",
+      h("div.group", h("label.check", all, h("strong", name)), name !== LOOSE && h("button.plain", { type: "button", onclick: () => renameFolder(name) }, "Rename")),
+      mine.map(({ line }) => line),
+    );
+  });
+  const search = h("input", {
+    type: "search",
+    placeholder: "Search",
+    ariaLabel: "Search",
+    oninput: () => {
+      const words = search.value.toLowerCase().split(/\s+/);
+      for (const { box, text, line } of boxes) {
+        line.hidden = !words.every((word) => text.includes(word));
+        if (line.hidden) box.checked = false;
+      }
+    },
+  });
+  await show(
+    "Organise",
+    home,
+    null,
+    h("p", "Tick what belongs together, then choose its folder."),
+    search,
+    lists,
+    h(
+      "div.move",
+      folder.parts,
+      action("button.main", "Move", async () => {
+        const ids = boxes.filter(({ box }) => box.checked).map(({ box }) => box.value);
+        if (!ids.length) throw new Error("Tick at least one.");
+        await send("file", { ids, folder: folder.value });
+        await organise();
+        toast(`Moved ${ids.length}`);
+      }),
+    ),
+  );
+}
+
+function renameFolder(name) {
+  const rename = async (to) => {
+    await send("renameFolder", { from: name, to });
+    await organise();
+  };
+  show(
+    "Rename folder",
+    organise,
+    null,
+    form([field("Name", { name: "to", value: name, required: true, autofocus: true })], "Rename", ({ to }) => rename(to)),
+    h("p.quiet", "If there's a folder with that name already, the two become one."),
+    action("button.danger", "Remove this folder, but keep what's in it", () => rename("")),
+  );
+}
+
 async function home() {
   const results = h("div");
   const search = h("input", {
@@ -244,9 +352,20 @@ async function home() {
         h("button.open", { type: "button", onclick: () => item(row.id) }, h("strong", row.title || "Untitled"), h("span", row.username || (row.passkey ? "Passkey" : row.totp ? "One-time code" : "No username"))),
         host && (row.password || row.totp || row.username) && action("button.fill", "Fill", () => fill(row.id)),
       );
+    const folders = (rows) => {
+      const groups = byFolder(rows);
+      // A search shows what it found, wherever it is.
+      if (search.value || (groups.length === 1 && groups[0][0] === LOOSE)) return h("ul.list", rows.map(line));
+      return h("div", groups.map(([name, inside]) => {
+        const box = h("details", h("summary", h("strong", name), h("span.quiet", ` ${inside.length}`)), h("ul.list", inside.map(line)));
+        box.open = opened.has(name);
+        box.ontoggle = () => (box.open ? opened.add(name) : opened.delete(name));
+        return box;
+      }));
+    };
     results.replaceChildren(
       ...(host ? [h("h2", `For ${host}`), here.length ? h("ul.list", here.map(line)) : h("p.quiet", "Nothing saved for this site yet.")] : []),
-      ...(rest.length ? [h("h2", host ? "Everything else" : "All items"), h("ul.list", rest.map(line))] : []),
+      ...(rest.length ? [h("div.group", h("h2", host ? "Everything else" : "All items"), action("button.plain", "Organise", organise)), folders(rest)] : []),
       ...(rows.length || search.value ? [] : [h("p.quiet", "Your vault is empty. Add an item, or import from Bitwarden or 2FAS in Settings.")]),
       ...(!rows.length && search.value ? [h("p.quiet", "Nothing matches.")] : []),
     );
@@ -324,12 +443,13 @@ async function item(id) {
   await show(
     it.title || "Untitled",
     home,
-    h("button.plain", { type: "button", onclick: () => edit(id, it) }, "Edit"),
+    action("button.plain", "Edit", () => edit(id, it)),
     h(
       "dl",
       it.username && [h("dt", "Username"), h("dd", h("span", it.username), action("button.plain", "Copy", () => copy(it.username, "Username")))],
       it.password && secret("Password", it.password),
       codes,
+      it.folder && [h("dt", "Folder"), h("dd", h("span", it.folder))],
       it.associations?.length && [h("dt", "Used for"), it.associations.map((a) => h("dd", h("span", where(a), " ", h("span.quiet.small", `(${kindOf(a)})`))))],
       it.passkeys?.length && [h("dt", "Passkeys"), it.passkeys.map((p) => h("dd", h("span", p.rp_id, p.user_name && h("span.quiet", ` ${p.user_name}`), p.replaced && h("span.quiet.small", " (older, in case the site never saved the newer one)"))))],
       it.fields?.map((f) => (f.hidden ? secret(f.name || "Field", f.value) : [h("dt", f.name || "Field"), h("dd", h("span", f.value))])),
@@ -354,10 +474,11 @@ async function item(id) {
 async function add() {
   const seen = page === undefined ? {} : await send("capture", { tab: page }).catch(() => ({}));
   const associations = seen.website ? [await send("website", { address: new URL(seen.website).origin, exact: false })] : [];
-  edit(null, { title: seen.title ?? "", username: seen.username ?? "", password: seen.password ?? "", associations });
+  await edit(null, { title: seen.title ?? "", username: seen.username ?? "", password: seen.password ?? "", associations });
 }
 
-function edit(id, it) {
+async function edit(id, it) {
+  const folder = await folderField(it.folder);
   const secret = h("input", { name: "password", type: "text", value: it.password ?? "", className: "mono", autocomplete: "off", spellcheck: false });
   const sites = h("div");
   const site = (a) => {
@@ -392,6 +513,7 @@ function edit(id, it) {
         field("Username", { name: "username", value: it.username ?? "" }),
         h("label", "Password", secret),
         action("button.plain", "Generate a new password", async () => (secret.value = await send("generate", { length: 20, symbols: true }))),
+        folder.parts,
         h("h2", "Websites and apps"),
         sites,
         h("button.plain", { type: "button", onclick: () => site(null).querySelector("input").focus() }, "Add a website"),
@@ -413,7 +535,7 @@ function edit(id, it) {
         const totp = left(codes);
         if (values.totp.trim()) totp.push(await send("totp", { text: values.totp }));
         const { title, username, password, notes } = values;
-        const saved = await send("save", { id: id ?? undefined, item: { ...it, title, username, password, notes, associations, totp, passkeys: left(passkeys) } });
+        const saved = await send("save", { id: id ?? undefined, item: { ...it, title, folder: folder.value, username, password, notes, associations, totp, passkeys: left(passkeys) } });
         item(saved);
       },
       id && h("button.danger", { type: "button", onclick: () => remove(id, it.title) }, "Delete"),

@@ -109,6 +109,7 @@ pub struct Row {
     pub id: Uuid,
     pub title: String,
     pub username: String,
+    pub folder: String,
     /// 2 belongs here, 1 needs confirming, 0 doesn't.
     pub matches: u8,
     pub password: bool,
@@ -580,6 +581,12 @@ impl Client {
     }
 
     fn change(&mut self, id: Uuid, item: Option<Item>) -> Result<()> {
+        self.put(id, item);
+        self.store_pending()
+    }
+
+    /// `change`, for several before one `store_pending`.
+    fn put(&mut self, id: Uuid, item: Option<Item>) {
         match self.pending.iter_mut().find(|p| p.id == id) {
             Some(p) => p.item = item,
             None => {
@@ -590,7 +597,66 @@ impl Client {
         }
         // Made and deleted before the server ever heard of it.
         self.pending.retain(|p| p.item.is_some() || p.base != 0);
+    }
+
+    // ---- folders ----
+
+    /// Those in use, and how many items each holds. Two devices can spell one
+    /// differently, so "work" and "Work" are the same.
+    pub fn folders(&self) -> Vec<(String, usize)> {
+        self.folders_without(&[]).into_values().collect()
+    }
+
+    /// The item's folder as `folders` spells it.
+    pub fn folder_of(&self, item: &Item) -> String {
+        self.folders_without(&[]).remove(&item.folder.to_lowercase()).map(|f| f.0).unwrap_or_default()
+    }
+
+    fn folders_without(&self, ids: &[Uuid]) -> BTreeMap<String, (String, usize)> {
+        let mut found = BTreeMap::<String, (String, usize)>::new();
+        for (_, item) in self.all().filter(|(id, i)| !i.folder.is_empty() && !ids.contains(id)) {
+            let entry = found.entry(item.folder.to_lowercase()).or_insert((item.folder.clone(), 0));
+            // Whichever comes first, however the items are ordered.
+            if item.folder < entry.0 {
+                entry.0 = item.folder.clone();
+            }
+            entry.1 += 1;
+        }
+        found
+    }
+
+    /// Puts items in a folder, or in none if `folder` is empty.
+    pub fn file(&mut self, ids: &[Uuid], folder: &str, now: u64) -> Result<()> {
+        let folder = tidy(folder);
+        let folder = match self.folders_without(ids).remove(&folder.to_lowercase()) {
+            Some((spelt, _)) => spelt,
+            None => folder,
+        };
+        let mut moved = Vec::new();
+        for id in ids {
+            let mut item = self.get(*id).ok_or(Error::Invalid("item"))?.clone();
+            if item.folder != folder {
+                item.folder = folder.clone();
+                item.modified = now;
+                moved.push((*id, item));
+            }
+        }
+        for (id, item) in moved {
+            self.put(id, Some(item));
+        }
         self.store_pending()
+    }
+
+    /// Into the other, if there is one called that. An empty `to` takes the
+    /// folder away and keeps what was in it.
+    pub fn rename_folder(&mut self, from: &str, to: &str, now: u64) -> Result<()> {
+        let from = tidy(from).to_lowercase();
+        let ids: Vec<Uuid> = self
+            .all()
+            .filter(|(_, i)| !from.is_empty() && i.folder.to_lowercase() == from)
+            .map(|(id, _)| id)
+            .collect();
+        self.file(&ids, to, now)
     }
 
     /// Saves a new item, or a new version of one, keeping any password it replaces.
@@ -604,6 +670,11 @@ impl Client {
             item.created = now;
         }
         item.modified = now;
+        item.folder = tidy(&item.folder);
+        let others = self.folders_without(id.as_slice());
+        if let Some((spelt, _)) = others.get(&item.folder.to_lowercase()) {
+            item.folder = spelt.clone();
+        }
         let id = id.unwrap_or_else(Uuid::new_v4);
         self.change(id, Some(item))?;
         Ok(id)
@@ -628,10 +699,11 @@ impl Client {
     pub fn list(&self, target: Option<&Target>, search: &str) -> Vec<Row> {
         let words: Vec<String> = search.split_whitespace().map(str::to_lowercase).collect();
         let exact = target.is_some_and(|t| self.has_exact(t));
+        let folders = self.folders_without(&[]);
         let mut rows: Vec<Row> = self
             .all()
             .filter(|(_, item)| {
-                let mut text = format!("{} {}", item.title, item.username).to_lowercase();
+                let mut text = format!("{} {} {}", item.title, item.username, item.folder).to_lowercase();
                 for a in &item.associations {
                     text.push(' ');
                     text.push_str(a.name());
@@ -642,6 +714,7 @@ impl Client {
                 id,
                 title: item.title.clone(),
                 username: item.username.clone(),
+                folder: folders.get(&item.folder.to_lowercase()).map(|f| f.0.clone()).unwrap_or_default(),
                 matches: target.map_or(0, |t| belongs(item.matches(t), exact)),
                 password: !item.password.is_empty(),
                 totp: !item.totp.is_empty(),
@@ -692,6 +765,11 @@ pub(crate) fn belongs(found: Match, exact: bool) -> u8 {
         Match::Site | Match::NeedsConfirmation => 1,
         Match::No => 0,
     }
+}
+
+/// A folder's name, as typed.
+fn tidy(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 type Followed = (Option<Checkpoint>, Vec<Pending>, BTreeMap<Uuid, Item>);
@@ -1118,6 +1196,50 @@ pub(crate) mod tests {
         assert_eq!(a.propose(other, &at).unwrap().unwrap().display, "www.example.com");
         a.associate(other, &at, 5).unwrap();
         assert!(a.is_for(other, &at));
+    }
+
+    #[test]
+    fn folders_hold_items() {
+        let (mut server, mut a, mut b) = two_devices();
+        let mut ids: Vec<Uuid> =
+            ["Bank", "Mail", "Shop"].iter().map(|t| a.save(None, item(t, "p"), 1).unwrap()).collect();
+        a.file(&ids[..2], "  Work  stuff ", 2).unwrap();
+        assert_eq!(a.folders(), [("Work stuff".to_string(), 2)]);
+        // The same folder, however it's typed.
+        let mut it = a.get(ids[2]).unwrap().clone();
+        it.folder = "WORK stuff".into();
+        assert_eq!(a.folder_of(&it), "Work stuff");
+        a.save(Some(ids[2]), it, 3).unwrap();
+        assert_eq!(a.folders(), [("Work stuff".to_string(), 3)]);
+        assert_eq!(a.list(None, "stuff bank").len(), 1);
+        server.sync(&mut a);
+        server.sync(&mut b);
+
+        // Two devices make the same one at once: one folder, on both.
+        a.file(&ids[..1], "shopping", 4).unwrap();
+        b.file(&ids[1..2], "Shopping", 4).unwrap();
+        server.sync(&mut a);
+        assert_eq!(server.sync(&mut b).conflicts, 0);
+        server.sync(&mut a);
+        for c in [&a, &b] {
+            assert_eq!(c.folders(), [("Shopping".to_string(), 2), ("Work stuff".to_string(), 1)]);
+            assert_eq!(c.list(None, "").iter().filter(|r| r.folder == "Shopping").count(), 2);
+        }
+
+        // A new spelling, into another, and away; the passwords stay.
+        a.rename_folder("Shopping", "SHOPPING", 5).unwrap();
+        assert_eq!(a.folders()[0].0, "SHOPPING");
+        a.rename_folder("shopping", "work stuff", 6).unwrap();
+        assert_eq!(a.folders(), [("Work stuff".to_string(), 3)]);
+        a.rename_folder("", "Nothing", 7).unwrap();
+        a.rename_folder("Work stuff", "", 7).unwrap();
+        assert!(a.folders().is_empty());
+        assert!(ids.iter().all(|id| a.get(*id).unwrap().password == pw("p")));
+
+        // All or none.
+        ids.push(Uuid::new_v4());
+        assert!(a.file(&ids, "Work", 8).is_err());
+        assert!(a.folders().is_empty());
     }
 
     #[test]

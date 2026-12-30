@@ -275,6 +275,11 @@ class Keeper(context: Context) {
     private suspend fun suggest() = read { keys.hints = it.hints() }
 
     suspend fun save(id: String?, item: Item) = edit { it.save(id, item.json.toString(), now()) }
+    suspend fun folders() = read { JSONArray(it.folders()).each { f -> f.getString("name") } }
+    /** An empty [folder] takes them out of theirs. */
+    suspend fun file(ids: Collection<String>, folder: String) = edit { it.file(JSONArray(ids).toString(), folder, now()) }
+    /** An empty [to] takes the folder away and keeps what was in it. */
+    suspend fun renameFolder(from: String, to: String) = edit { it.renameFolder(from, to, now()) }
     suspend fun delete(id: String) = edit { it.delete(id) }
     suspend fun isFor(id: String, at: String) = read { it.isFor(id, at) }
     suspend fun propose(id: String, at: String) = read { v -> v.propose(id, at)?.let { Proposal(JSONObject(it)) } }

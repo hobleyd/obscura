@@ -83,7 +83,8 @@ reads anything.
 Envelopes are `version (1) | nonce (24) | XChaCha20-Poly1305 output`, with random
 nonces. The associated data length-prefixes the purpose and the identifiers
 (account, vault, item, revision), so a ciphertext does not decrypt anywhere but
-where it was written. Plaintext is padded to a multiple of 256 bytes.
+where it was written. Folder names are part of the items in them, so the server
+sees neither the names nor which items share one. Plaintext is padded to a multiple of 256 bytes.
 
 ## Keeping the server honest
 

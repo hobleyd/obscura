@@ -20,16 +20,20 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -79,6 +83,8 @@ fun Root(model: Model) {
         page == Page.Settings -> SettingsScreen(model, back, to)
         page == Page.Devices -> DevicesScreen(model, back, to)
         page == Page.NewPassword -> NewPasswordScreen(model, back)
+        page is Page.Folder -> FolderScreen(model, page.name, back, to)
+        page == Page.Organise -> OrganiseScreen(model, back)
         page == Page.Renew -> RenewScreen(model, back)
         page is Page.ShutOut -> ShutOutScreen(model, page.device, back)
         page is Page.NewKit -> NewKitScreen(model, page.kit, back)
@@ -325,7 +331,113 @@ private fun HomeScreen(model: Model, to: (Page) -> Unit) {
         if (model.rows.isEmpty()) {
             Note(if (model.search.isEmpty()) "Nothing here yet. Add a login, or import from Bitwarden or 2FAS in Settings." else "Nothing matches.")
         }
-        LazyColumn { items(model.rows, { it.id }) { row -> Choose(row.name, row.detail) { to(Page.Show(row.id)) } } }
+        val folders = if (model.search.isEmpty()) byFolder(model.rows) else emptyList()
+        LazyColumn {
+            if (folders.isNotEmpty()) {
+                item { Between { Heading("Folders"); TextButton({ to(Page.Organise) }) { Text("Organise") } } }
+                folders.filter { it.first.isNotEmpty() }.forEach { (name, rows) ->
+                    item("folder $name") { Choose(name, "${rows.size}") { to(Page.Folder(name)) } }
+                }
+                val loose = model.rows.filter { it.folder.isEmpty() }
+                if (loose.isNotEmpty()) item { Heading("No folder") }
+                rowLinks(loose, to)
+            } else rowLinks(model.rows, to)
+        }
+    }
+}
+
+// ---- folders ----
+
+private fun LazyListScope.rowLinks(rows: List<Row>, to: (Page) -> Unit) =
+    items(rows, { it.id }) { row -> Choose(row.name, row.detail) { to(Page.Show(row.id)) } }
+
+/** By name, those in none first. */
+private fun byFolder(rows: List<Row>) =
+    rows.groupBy { it.folder }.toList().sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.first })
+
+@Composable
+private fun FolderScreen(model: Model, name: String, back: () -> Unit, to: (Page) -> Unit) {
+    val doing = doing()
+    var new by remember { mutableStateOf<String?>(null) }
+    var removing by remember { mutableStateOf(false) }
+    val rename = { name2: String ->
+        doing.run {
+            model.keeper.renameFolder(name, name2)
+            model.path.clear()
+            model.changed()
+        }
+    }
+    Screen(name, back, scrolls = false, actions = {
+        TextButton({ new = name }) { Text("Rename") }
+        TextButton({ removing = true }) { Text("Remove") }
+    }) {
+        Wrong(doing.problem)
+        LazyColumn { rowLinks(model.rows.filter { it.folder == name }, to) }
+    }
+    new?.let { typed ->
+        AlertDialog(
+            { new = null }, title = { Text("Rename folder") },
+            text = {
+                Column {
+                    Field("Name", typed, { new = it }, words = true)
+                    Note("If there's a folder with that name already, the two become one.")
+                }
+            },
+            dismissButton = { TextButton({ new = null }) { Text("Cancel") } },
+            confirmButton = { TextButton({ new = null; rename(typed) }, enabled = typed.isNotBlank()) { Text("Rename") } },
+        )
+    }
+    if (removing) AlertDialog(
+        { removing = false }, title = { Text("Remove this folder?") }, text = { Text("What's in it is kept.") },
+        dismissButton = { TextButton({ removing = false }) { Text("Cancel") } },
+        confirmButton = { TextButton({ removing = false; rename("") }) { Text("Remove") } },
+    )
+}
+
+/** Chooses a folder, or names a new one. */
+@Composable
+private fun FolderField(model: Model, folder: String, change: (String) -> Unit) {
+    var names by remember { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(model.rows) { try { names = model.keeper.folders() } catch (_: Problem) { } }
+    Field("Folder", folder, change, "None", words = true)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        names.forEach { name -> FilterChip(name == folder, { change(if (name == folder) "" else name) }, { Text(name) }) }
+    }
+}
+
+/** Many at once. */
+@Composable
+private fun OrganiseScreen(model: Model, back: () -> Unit) {
+    val doing = doing()
+    var search by remember { mutableStateOf("") }
+    var rows by remember { mutableStateOf(emptyList<Row>()) }
+    var chosen by remember { mutableStateOf(emptySet<String>()) }
+    var folder by remember { mutableStateOf("") }
+    LaunchedEffect(search, model.rows) {
+        try { rows = model.keeper.list(search = search) } catch (_: Problem) { }
+        // Nothing that can't be seen is moved.
+        chosen = chosen intersect rows.map { it.id }.toSet()
+    }
+    Screen("Organise", back, scrolls = false) {
+        Wrong(doing.problem)
+        Field("Search", search, { search = it })
+        LazyColumn(Modifier.weight(1f)) {
+            byFolder(rows).forEach { (name, inside) ->
+                item("folder $name") { Heading(name.ifEmpty { "No folder" }) }
+                items(inside, { it.id }) { row ->
+                    Tick(row.name, row.id in chosen, "tick ${row.name}", row.detail) { chosen = if (it) chosen + row.id else chosen - row.id }
+                }
+            }
+        }
+        if (chosen.isEmpty()) Note("Tick what belongs together, then choose its folder.")
+        else {
+            FolderField(model, folder) { folder = it }
+            Do(if (folder.isBlank()) "Take ${chosen.size} out of folders" else "Move ${chosen.size}", doing, tag = "move") {
+                model.keeper.file(chosen, folder)
+                chosen = emptySet()
+                model.changed()
+            }
+        }
     }
 }
 
@@ -403,6 +515,7 @@ private fun ItemScreen(model: Model, id: String, back: () -> Unit, to: (Page) ->
         if (it.username.isNotEmpty()) Value(model, "Username", it.username)
         if (it.password.isNotEmpty()) Value(model, "Password", it.password, true)
         if (it.totp.isNotEmpty()) Codes(model, id)
+        if (it.folder.isNotEmpty()) Two("Folder", it.folder)
         if (it.places.isNotEmpty()) Heading("Used for")
         it.places.forEach { p -> describe(p).let { (name, detail) -> Two(name, detail) } }
         if (it.passkeys.isNotEmpty()) Heading("Passkeys")
@@ -500,6 +613,8 @@ private fun EditScreen(model: Model, id: String?, back: () -> Unit) {
         // Shown, as a password being changed should be; its keyboard learns nothing.
         Field("Password", it.password, { new -> set { password = new } }, kind = KeyboardType.Password, mono = true)
         TextButton({ set { password = generate(20u, true) } }) { Text("Generate a new password") }
+
+        FolderField(model, it.folder) { new -> set { folder = new } }
 
         Heading("Websites and apps")
         it.places.forEachIndexed { i, p ->

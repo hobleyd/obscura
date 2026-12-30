@@ -413,6 +413,21 @@ def seen(env):
     picture("home again")
 
 
+@step("put a login in a folder")
+def folders(env):
+    tap("Organise")
+    tap("tick Plain site")
+    tap_below("Shopping")
+    tap("move")
+    wait(re.compile("Tick what belongs.*"))
+    picture("organise")
+    tap("Back")
+    tap("Shopping")
+    wait("Plain site")
+    picture("folder")
+    tap("Back")
+
+
 @step("change the master password")
 def change(env):
     tap("Settings")
@@ -461,7 +476,7 @@ def release(env):
     assert "reach" in said, said
 
 
-STEPS = [create, add, lock, choose, passkey, switch, fill, seen, change, release]
+STEPS = [create, add, lock, choose, passkey, switch, fill, seen, folders, change, release]
 
 
 def main():

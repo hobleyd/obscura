@@ -365,6 +365,19 @@ actor Keeper {
         try change { vault, _ in try vault.save(id: id, item: item.json.encoded(), now: now) }
     }
 
+    func folders() throws -> [Folder] { try read { try decode($0.folders()) } }
+
+    /// An empty `folder` takes them out of theirs.
+    func file(_ ids: [String], in folder: String) throws {
+        let list = String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)
+        try change { vault, _ in try vault.file(ids: list, folder: folder, now: now) }
+    }
+
+    /// An empty `to` takes the folder away and keeps what was in it.
+    func renameFolder(_ from: String, to: String) throws {
+        try change { vault, _ in try vault.renameFolder(from: from, to: to, now: now) }
+    }
+
     func delete(_ id: String) throws { try change { vault, _ in try vault.delete(id: id) } }
 
     func isFor(_ id: String, _ place: String) throws -> Bool { try read { try $0.isFor(id: id, at: place) } }

@@ -38,6 +38,7 @@ private fun JSONObject.objects(key: String): List<JSONObject> = optJSONArray(key
 class Item(val json: JSONObject = JSONObject()) {
     var title by Text("title")
     var username by Text("username")
+    var folder by Text("folder")
     var password by Text("password")
     var notes by Text("notes")
     var places by Objects("associations")
@@ -77,13 +78,13 @@ fun describe(place: JSONObject): Pair<String, String> = when (place.optString("t
 }
 
 data class Row(
-    val id: String, val title: String, val username: String,
+    val id: String, val title: String, val username: String, val folder: String,
     /** 2 belongs here, 1 needs confirming, 0 doesn't. */
     val matches: Int,
     val password: Boolean, val totp: Boolean, val passkey: Boolean,
 ) {
     constructor(j: JSONObject) : this(
-        j.getString("id"), j.getString("title"), j.getString("username"), j.optInt("matches", 2),
+        j.getString("id"), j.getString("title"), j.getString("username"), j.getString("folder"), j.optInt("matches", 2),
         j.getBoolean("password"), j.getBoolean("totp"), j.optBoolean("passkey"),
     )
 

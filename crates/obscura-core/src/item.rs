@@ -15,6 +15,10 @@ pub struct Item {
     pub password: SecretString,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub associations: Vec<Association>,
+    /// Where the person keeps it: "Work", "Shopping". Empty for nowhere. A folder
+    /// exists as long as something is in it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub folder: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub totp: Vec<Totp>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -138,6 +138,18 @@ impl Obscura {
         Ok(self.0.delete(id)?)
     }
 
+    pub fn folders(&self) -> Js<String> {
+        Ok(self.0.folders()?)
+    }
+
+    pub fn file(&mut self, ids: &str, folder: &str, now: f64) -> Js<()> {
+        Ok(self.0.file(ids, folder, now as u64)?)
+    }
+
+    pub fn rename_folder(&mut self, from: &str, to: &str, now: f64) -> Js<()> {
+        Ok(self.0.rename_folder(from, to, now as u64)?)
+    }
+
     pub fn is_for(&self, id: &str, url: &str) -> Js<bool> {
         Ok(self.0.is_for(id, url)?)
     }

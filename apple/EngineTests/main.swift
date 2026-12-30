@@ -174,6 +174,14 @@ _ = try await app.preview(Data(twofas.utf8), password: "")
 try await check(app.importPreviewed(homes: [0: imported]) == 1, app.item(imported).totp.count == 1,
                 app.list(search: "elsewhere").isEmpty, what: "a code goes in the login picked for it")
 
+// Folders.
+try await app.file([id, imported], in: "Work")
+try await check(app.folders().first == Folder(name: "Work", count: 2), app.item(id).folder == "Work", what: "they're in it")
+try await app.renameFolder("Work", to: "Shopping")
+try await check(app.list().filter { $0.folder == "Shopping" }.count == 2, app.item(id).password == "hunter2", what: "renamed")
+await app.sync()
+_ = try await app.save(nil, item("Later"))
+
 // No server.
 kill(pid_t(CommandLine.arguments[4])!, SIGTERM)
 try await Task.sleep(for: .seconds(1))
