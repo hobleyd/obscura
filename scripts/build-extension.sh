@@ -1,13 +1,13 @@
 #!/bin/bash
 # Builds the extension for each browser into target/extension/<browser>, and
-# zips it for its store. No npm: the only tools are cargo and wasm-bindgen.
+# zips it for its store. OBSCURA_BUILD adds a number to the version. No npm: the only tools are cargo and wasm-bindgen.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=target/extension
 rm -rf "$OUT"
 ./scripts/build-wasm.sh "$OUT/wasm"
 
-VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)${OBSCURA_BUILD:+.$OBSCURA_BUILD}
 for browser in firefox chrome edge; do
   dir=$OUT/$browser
   mkdir -p "$dir"
@@ -22,7 +22,8 @@ if browser == "firefox":
     m["browser_specific_settings"] = {"gecko": {
         "id": "{bc01ae2e-de8d-46c7-8395-8c7f7d214a09}",
         "strict_min_version": "140.0",
-        # What the person's own server receives, encrypted. Nobody else gets anything.
+        # What the person's own server receives, encrypted, and the 5 digits of a new
+        # master password's hash that Have I Been Pwned does.
         "data_collection_permissions": {"required": ["authenticationInfo"]},
     }}
 else:

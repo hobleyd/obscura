@@ -51,8 +51,11 @@ cargo install --locked wasm-bindgen-cli --version 0.2.131
 
 - **Firefox** 140 or later: open `about:debugging#/runtime/this-firefox`, choose
   "Load Temporary Add-on" and pick `target/extension/firefox/manifest.json`. It
-  goes when Firefox closes, taking its data with it: a permanent install has to
-  be signed by Mozilla.
+  goes when Firefox closes, taking its data with it. To keep it, have Mozilla sign
+  it, which is free and doesn't list it in their store: commit, run
+  `scripts/sign-firefox.py`, and open the `.xpi` it makes in Firefox. The first
+  time, it asks for an [API key](https://addons.mozilla.org/developers/addon/api/key/).
+  It doesn't update itself: sign and open each new version.
 - **Chrome** and **Edge** 140 or later: open `chrome://extensions` or
   `edge://extensions`, turn on developer mode, choose "Load unpacked" and pick
   `target/extension/chrome` or `target/extension/edge`. It stays.
