@@ -124,7 +124,14 @@ print("locked and unlocked")
 // Importing.
 let export = #"{"encrypted":false,"items":[{"type":1,"name":"Imported","login":{"username":"u","password":"p"}}]}"#
 try await check(app.preview(Data(export.utf8), password: "").items == 1, what: "it reads the export")
-try await check(app.importPreviewed(joined: []) == 1, app.list(search: "imported").count == 1, what: "it imports")
+try await check(app.importPreviewed(homes: [:]) == 1, app.list(search: "imported").count == 1, what: "it imports")
+let twofas = #"{"schemaVersion":4,"services":[{"name":"Elsewhere","secret":"JBSWY3DPEHPK3PXP","otp":{"account":"x"}}]}"#
+let imported = try await app.list(search: "imported")[0].id
+try await check(app.preview(Data(twofas.utf8), password: "").codes.map(\.home_id) == [nil], what: "a code with no clear login")
+_ = await fails("putting a code in no such item") { _ = try await app.importPreviewed(homes: [0: "00000000-0000-0000-0000-000000000000"]) }
+_ = try await app.preview(Data(twofas.utf8), password: "")
+try await check(app.importPreviewed(homes: [0: imported]) == 1, app.item(imported).totp.count == 1,
+                app.list(search: "elsewhere").isEmpty, what: "a code goes in the login picked for it")
 
 // No server.
 kill(pid_t(CommandLine.arguments[4])!, SIGTERM)

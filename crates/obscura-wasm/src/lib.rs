@@ -152,8 +152,8 @@ impl Obscura {
         Ok(self.0.preview(file, password.map(SecretString::new).as_ref())?)
     }
 
-    pub fn import(&mut self, joined: &str, now: f64) -> Js<usize> {
-        Ok(self.0.import(joined, now as u64)?)
+    pub fn import(&mut self, homes: &str, now: f64) -> Js<usize> {
+        Ok(self.0.import(homes, now as u64)?)
     }
 }
 

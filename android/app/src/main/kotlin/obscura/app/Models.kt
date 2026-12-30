@@ -141,6 +141,7 @@ class Preview(j: JSONObject) {
     class Suggestion(j: JSONObject) {
         val name = "${j.getString("issuer")} ${j.getString("account")}".trim()
         val home: String? = if (j.isNull("home")) null else j.getString("home")
+        val homeId: String? = if (j.isNull("home_id")) null else j.getString("home_id")
     }
 
     val items = j.getInt("items")

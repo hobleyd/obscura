@@ -56,6 +56,7 @@ import obscura.core.generate
 import obscura.core.totp
 import obscura.core.website
 import org.json.JSONObject
+import kotlinx.coroutines.CancellationException
 
 @Composable
 fun Root(model: Model) {
@@ -177,15 +178,12 @@ private fun KitScreen(model: Model, kit: Kit, back: (() -> Unit)?) {
 }
 
 @Composable
-private fun Tick(words: String, on: Boolean, tag: String = "tick", detail: String = "", change: (Boolean) -> Unit) = Line(
+private fun Tick(words: String, on: Boolean, tag: String = "tick", change: (Boolean) -> Unit) = Line(
     Modifier.fillMaxWidth().toggleable(on, role = Role.Checkbox, onValueChange = change).testTag(tag),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     Checkbox(on, null, Modifier.padding(end = 12.dp))
-    Column {
-        Text(words)
-        if (detail.isNotEmpty()) Note(detail)
-    }
+    Text(words)
 }
 
 private fun print(activity: Activity, kit: Kit) {
@@ -514,12 +512,23 @@ private fun ImportScreen(model: Model, back: () -> Unit) {
     var file by remember { mutableStateOf<Picked?>(null) }
     var password by remember { mutableStateOf("") }
     var preview by remember { mutableStateOf<Preview?>(null) }
-    var joined by remember { mutableStateOf(emptySet<Int>()) }
+    /** For a code's place in the preview, the login it goes in. */
+    var homes by remember { mutableStateOf(emptyMap<Int, Home>()) }
+    var picking by remember { mutableStateOf<Int?>(null) }
     var done by remember { mutableStateOf<Int?>(null) }
     val pick = rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if (uri != null) doing.run {
             file = try { read(context, uri) } catch (_: IOException) { throw Problem("That file can't be read.") }
         }
+    }
+    val choosing = picking
+    val shown = preview
+    if (choosing != null && shown != null) {
+        HomePicker(model, shown.codes[choosing].name, homes[choosing], back = { picking = null }) { home ->
+            homes = if (home == null) homes - choosing else homes + (choosing to home)
+            picking = null
+        }
+        return
     }
     Screen("Import", back) {
         Wrong(doing.problem)
@@ -537,7 +546,7 @@ private fun ImportScreen(model: Model, back: () -> Unit) {
                 Field("The export's password", password, { password = it }, secret = true)
                 Do("Read the file", doing, file != null) {
                     val read = model.keeper.preview(file!!.bytes, password)
-                    joined = read.codes.indices.filter { read.codes[it].home != null }.toSet()
+                    homes = read.codes.withIndex().mapNotNull { (i, c) -> c.homeId?.let { i to Home(it, c.home ?: "") } }.toMap()
                     preview = read
                 }
             }
@@ -545,19 +554,54 @@ private fun ImportScreen(model: Model, back: () -> Unit) {
                 if (found.items > 0) Two("Items", "${found.items}")
                 if (found.passkeys > 0) Two("Passkeys", "${found.passkeys}")
                 if (found.codes.isNotEmpty()) Two("One-time codes", "${found.codes.size}")
+                if (found.codes.isNotEmpty()) {
+                    Heading("Matched ${homes.size} of ${found.codes.size}")
+                    Note("Tap a code to choose the login it belongs to.")
+                }
                 found.codes.forEachIndexed { i, code ->
-                    if (code.home != null) Tick(code.name, i in joined, detail = "Put in ${code.home}") {
-                        joined = if (it) joined + i else joined - i
+                    val home = homes[i]
+                    Choose(code.name.ifEmpty { "Untitled" }, home?.let { "Put in ${it.name}" } ?: "Becomes an item of its own", tag = "code $i") {
+                        picking = i
                     }
                 }
-                if (found.codes.any { it.home != null }) Note("The rest become items of their own.")
                 if (found.notices.isNotEmpty()) Heading("Worth a look")
                 found.notices.forEach { Note(it) }
                 Do("Import", doing) {
-                    done = model.keeper.import(joined.sorted())
+                    done = model.keeper.import(homes.mapValues { it.value.id })
                     file = null
                     model.changed()
                 }
+            }
+        }
+    }
+}
+
+data class Home(val id: String, val name: String)
+
+/** Picks the login a one-time code being imported goes in, or none. */
+@Composable
+private fun HomePicker(model: Model, code: String, now: Home?, back: () -> Unit, pick: (Home?) -> Unit) {
+    var search by remember { mutableStateOf("") }
+    var rows by remember { mutableStateOf(emptyList<Row>()) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(search) {
+        try {
+            rows = model.keeper.list(search = search)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            problem = Problem.words(e)
+        }
+    }
+    val mark = { id: String? -> if (now?.id == id) "✓ " else "" }
+    Screen(code.ifEmpty { "Untitled" }, back, scrolls = false) {
+        Wrong(problem)
+        Field("Search logins", search, { search = it })
+        LazyColumn {
+            item { Choose(mark(null) + "None", "Make it an item of its own", tag = "none") { pick(null) } }
+            item { Heading("Logins") }
+            items(rows, { it.id }) { row ->
+                Choose(mark(row.id) + row.name, row.detail) { pick(Home(row.id, "${row.title} (${row.username})")) }
             }
         }
     }

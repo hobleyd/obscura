@@ -98,7 +98,8 @@ struct ImportView: View {
     @State private var name = ""
     @State private var password = ""
     @State private var preview: Preview?
-    @State private var joined: Set<Int> = []
+    /// For a code's place in the preview, the login it goes in.
+    @State private var homes: [Int: ImportHome] = [:]
     @State private var done: Int?
     @State private var problem: String?
 
@@ -120,7 +121,10 @@ struct ImportView: View {
                     TaskButton("Read the file", problem: $problem) {
                         guard let file else { return }
                         let read = try await model.keeper.preview(file, password: password)
-                        joined = Set(read.codes.indices.filter { read.codes[$0].home != nil })
+                        homes = [:]
+                        for (i, code) in read.codes.enumerated() {
+                            if let id = code.home_id { homes[i] = ImportHome(id: id, name: code.home ?? "") }
+                        }
                         preview = read
                     }
                     .disabled(file == nil)
@@ -151,19 +155,23 @@ struct ImportView: View {
             if preview.passkeys > 0 { LabeledContent("Passkeys", value: "\(preview.passkeys)") }
             if !preview.codes.isEmpty { LabeledContent("One-time codes", value: "\(preview.codes.count)") }
         }
-        let matched = preview.codes.indices.filter { preview.codes[$0].home != nil }
-        if !matched.isEmpty {
+        if !preview.codes.isEmpty {
             Section {
-                ForEach(matched, id: \.self) { i in
-                    Toggle(isOn: Binding { joined.contains(i) } set: { if $0 { joined.insert(i) } else { joined.remove(i) } }) {
+                ForEach(preview.codes.indices, id: \.self) { i in
+                    NavigationLink {
+                        ImportHomePicker(code: preview.codes[i], home: $homes[i])
+                    } label: {
                         VStack(alignment: .leading) {
                             Text("\(preview.codes[i].issuer) \(preview.codes[i].account)")
-                            Text("Put in \(preview.codes[i].home ?? "")").font(.subheadline).foregroundStyle(.secondary)
+                            Text(homes[i].map { "Put in \($0.name)" } ?? "Becomes an item of its own")
+                                .font(.subheadline).foregroundStyle(homes[i] == nil ? .orange : .secondary)
                         }
                     }
                 }
+            } header: {
+                Text("Matched \(homes.count) of \(preview.codes.count)")
             } footer: {
-                Text("The rest become items of their own.")
+                Text("Tap a code to choose the login it belongs to.")
             }
         }
         if !preview.notices.isEmpty {
@@ -175,10 +183,60 @@ struct ImportView: View {
         }
         Section {
             TaskButton("Import", problem: $problem) {
-                done = try await model.keeper.importPreviewed(joined: joined.sorted())
+                done = try await model.keeper.importPreviewed(homes: homes.mapValues(\.id))
                 file = nil
                 await model.changed()
             }
         }
+    }
+}
+
+struct ImportHome: Hashable {
+    var id: String
+    var name: String
+}
+
+/// Picks the login a one-time code being imported goes in, or none.
+struct ImportHomePicker: View {
+    @Environment(Model.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    var code: Preview.Suggestion
+    @Binding var home: ImportHome?
+    @State private var search = ""
+    @State private var rows: [Row] = []
+    @State private var problem: String?
+
+    var body: some View {
+        List {
+            ProblemRow(problem: problem)
+            Section {
+                choice(nil) { Text("None: make it an item of its own") }
+            }
+            Section("Logins") {
+                ForEach(rows) { row in
+                    choice(ImportHome(id: row.id, name: "\(row.name) (\(row.username))")) { RowLabel(row: row) }
+                }
+            }
+        }
+        .navigationTitle("\(code.issuer) \(code.account)")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always))
+        .task(id: search) {
+            do { rows = try await model.keeper.list(search: search) } catch { problem = Problem.words(for: error) }
+        }
+    }
+
+    private func choice(_ pick: ImportHome?, @ViewBuilder label: () -> some View) -> some View {
+        Button {
+            home = pick
+            dismiss()
+        } label: {
+            HStack {
+                label()
+                Spacer()
+                if home?.id == pick?.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
+            }
+        }
+        .tint(.primary)
     }
 }

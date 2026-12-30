@@ -272,6 +272,19 @@ def flow(browser, server, site):
       document.querySelector("[type=file]").files = data.files; await press("Read the file"); await says("1 items"); await press("Import");
       await says("Imported 1"); await press("Done"); await line("Imported");""", json.dumps(export))
 
+    step("import a 2FAS code into a login picked for it")
+    codes = {"schemaVersion": 4, "services": [{"name": "Elsewhere", "secret": "JBSWY3DPEHPK3PXP", "otp": {"account": "x"}}]}
+    browser.goto(popup, browser.base + "popup.html?view=import")
+    ui(popup, """await button("Read the file"); const data = new DataTransfer(); data.items.add(new File([args[0]], "c.2fas"));
+      document.querySelector("[type=file]").files = data.files; await press("Read the file"); await says("0 matched");
+      (await line("Elsewhere")).querySelector("button").click(); await says("Where Elsewhere x goes");
+      const search = document.querySelector("[type=search]"); search.value = "Imported"; search.dispatchEvent(new Event("input"));
+      (await line("Imported")).querySelector("button").click(); await says("Put in Imported"); await press("Import");
+      await says("Imported 1"); await press("Done"); await line("Imported");
+      if (document.body.innerText.includes("Elsewhere")) throw new Error("the code became an item of its own");
+      (await line("Imported")).querySelector("button").click(); await says("One-time code, changes in");
+      await press("‹ Back"); await line("Imported");""", json.dumps(codes))
+
     step("remove it, and add it back with the kit")
     ui(popup, "await press('Settings'); await press('Remove from this browser'); await says('Your account and other devices'); type('password', args[0]); await press('Remove');", PASSWORD)
     left = "const ext = globalThis.browser ?? chrome; return JSON.stringify([(await ext.storage.local.get()).profile ?? null, (await ext.storage.session.get()).session ?? null])"

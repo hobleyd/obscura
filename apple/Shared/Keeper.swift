@@ -264,11 +264,13 @@ actor Keeper {
         try read { try decode($0.preview(file: file, password: password)) }
     }
 
-    func importPreviewed(joined: [Int]) throws -> Int {
-        try change { vault, others in
+    /// `homes`: for a code's place in the preview, the item to put it in.
+    func importPreviewed(homes: [Int: String]) throws -> Int {
+        let json = String(decoding: try JSONEncoder().encode(Dictionary(uniqueKeysWithValues: homes.map { (String($0), $1) })), as: UTF8.self)
+        return try change { vault, others in
             // What was read from the file went with the older copy.
             if others { throw Problem("The vault changed meanwhile. Choose the file again.") }
-            return Int(try vault.import(joined: "\(joined)", now: now))
+            return Int(try vault.import(homes: json, now: now))
         }
     }
 

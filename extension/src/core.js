@@ -283,9 +283,9 @@ export const commands = {
     return summary;
   },
 
-  async import({ joined }) {
+  async import({ homes }) {
     if (!importing) throw new Error("choose a file first");
-    const count = need().import(JSON.stringify(joined), now());
+    const count = need().import(JSON.stringify(homes), now());
     importing = false;
     await keep();
     await sync();

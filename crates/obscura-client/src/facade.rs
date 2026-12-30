@@ -22,6 +22,7 @@ use obscura_core::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 /// What to show the person. Never holds a secret.
 #[derive(Debug, thiserror::Error)]
@@ -83,7 +84,7 @@ fn need(at: &str) -> Outcome<Target> {
 }
 
 /// Items, codes, and which existing item each code seems to belong to.
-type Import = (Vec<Item>, Vec<Totp>, Vec<Option<usize>>);
+type Import = (Vec<Item>, Vec<Totp>);
 
 pub struct Obscura {
     client: Client,
@@ -373,14 +374,15 @@ impl Obscura {
             },
             Err(e) => return Err(e.into()),
         };
-        let existing: Vec<Item> = self.client.all().map(|(_, i)| i.clone()).collect();
-        let homes = suggest(&existing, &codes);
+        let (ids, existing): (Vec<Uuid>, Vec<Item>) =
+            self.client.all().map(|(id, i)| (id, i.clone())).unzip();
         let shown: Vec<Value> = codes
             .iter()
-            .zip(&homes)
+            .zip(suggest(&existing, &codes))
             .map(|(c, home)| {
-                let home = home.map(|i| format!("{} ({})", existing[i].title, existing[i].username));
-                json!({ "issuer": c.issuer, "account": c.account, "home": home })
+                let name = home.map(|i| format!("{} ({})", existing[i].title, existing[i].username));
+                let id = home.map(|i| ids[i].to_string());
+                json!({ "issuer": c.issuer, "account": c.account, "home": name, "home_id": id })
             })
             .collect();
         let notices: Vec<Value> =
@@ -388,20 +390,29 @@ impl Obscura {
         let passkeys: usize = items.iter().map(|i| i.passkeys.len()).sum();
         let summary =
             json!({ "items": items.len(), "passkeys": passkeys, "codes": shown, "notices": notices });
-        self.import = Some((items, codes, homes));
+        self.import = Some((items, codes));
         Ok(summary.to_string())
     }
 
-    /// Saves what `preview` read. `joined` lists the codes to put in the login
-    /// suggested for them; the rest become items of their own.
-    pub fn import(&mut self, joined: &str, now: u64) -> Outcome<usize> {
-        let joined: Vec<usize> = from_json(joined)?;
-        let (mut items, codes, homes) =
-            self.import.take().ok_or_else(|| Failure::new("choose a file first"))?;
-        let ids: Vec<Uuid> = self.client.all().map(|(id, _)| id).collect();
+    /// Saves what `preview` read. `homes` maps a code's place in the preview
+    /// to the login to put it in, as `{"3": "<item id>"}`: `home_id` from the
+    /// preview, or any login the person picked. The rest become items of their own.
+    pub fn import(&mut self, homes: &str, now: u64) -> Outcome<usize> {
+        let homes: HashMap<usize, String> = from_json(homes)?;
+        let codes = self.import.as_ref().map_or(0, |(_, codes)| codes.len());
+        // Checked before anything is saved, so a bad choice changes nothing.
+        let mut chosen = HashMap::new();
+        for (n, id) in homes {
+            let id = uuid(&id)?;
+            if n >= codes || self.client.get(id).is_none() {
+                return Err(Failure::new("no such code or item"));
+            }
+            chosen.insert(n, id);
+        }
+        let (mut items, codes) = self.import.take().ok_or_else(|| Failure::new("choose a file first"))?;
         let count = items.len() + codes.len();
         for (n, code) in codes.into_iter().enumerate() {
-            match homes[n].filter(|_| joined.contains(&n)).and_then(|i| ids.get(i)) {
+            match chosen.get(&n) {
                 Some(&id) => {
                     let mut item = self.client.get(id).ok_or_else(|| Failure::new("no such item"))?.clone();
                     if !item.totp.contains(&code) {

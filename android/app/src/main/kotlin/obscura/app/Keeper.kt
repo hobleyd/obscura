@@ -168,7 +168,9 @@ class Keeper(context: Context) {
     suspend fun propose(id: String, at: String) = read { v -> v.propose(id, at)?.let { Proposal(JSONObject(it)) } }
     suspend fun associate(id: String, at: String) = edit { it.associate(id, at, now()) }
     suspend fun preview(file: ByteArray, password: String) = read { Preview(JSONObject(it.preview(file, password))) }
-    suspend fun import(joined: Collection<Int>) = edit { it.import(JSONArray(joined).toString(), now()).toInt() }
+    /** [homes]: for a code's place in the preview, the item to put it in. */
+    suspend fun import(homes: Map<Int, String>) =
+        edit { it.import(JSONObject(homes.mapKeys { (n, _) -> n.toString() }).toString(), now()).toInt() }
 
     // ---- passkeys ----
 

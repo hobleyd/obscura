@@ -189,7 +189,7 @@ struct Device: Codable, Identifiable, Sendable {
 }
 
 struct Preview: Codable, Sendable {
-    struct Suggestion: Codable, Sendable { var issuer: String; var account: String; var home: String? }
+    struct Suggestion: Codable, Sendable { var issuer: String; var account: String; var home: String?; var home_id: String? }
     struct Notice: Codable, Sendable { var entry: String; var message: String }
     var items: Int
     var passkeys: Int

@@ -231,8 +231,8 @@ impl Vault {
         Ok(self.lock().preview(&file, Some(&SecretString::new(password)))?)
     }
 
-    pub fn import(&self, joined: &str, now: u64) -> Outcome<u64> {
-        Ok(self.lock().import(joined, now)? as u64)
+    pub fn import(&self, homes: &str, now: u64) -> Outcome<u64> {
+        Ok(self.lock().import(homes, now)? as u64)
     }
 }
 

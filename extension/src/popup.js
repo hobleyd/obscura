@@ -473,28 +473,83 @@ function importer() {
   );
 }
 
-function review({ items, passkeys, codes, notices }) {
-  const boxes = codes.map((c, i) => c.home && { i, box: h("input", { type: "checkbox", checked: true }), text: `${c.issuer} ${c.account}: put in ${c.home}` });
-  const matched = boxes.filter(Boolean);
-  const alone = codes.length - matched.length;
+// `homes`: for a code's place in `found.codes`, the login it goes in, as
+// { id, name }. Starts as what the core suggested; the person can change any.
+function review(found, homes = suggested(found.codes)) {
+  const { items, passkeys, codes, notices } = found;
+  const matched = Object.keys(homes).length;
+  const line = (c, i) =>
+    h(
+      "li",
+      h(
+        "button.open",
+        { type: "button", onclick: () => pickHome(found, homes, i) },
+        h("strong", `${c.issuer} ${c.account}`.trim() || "Untitled"),
+        h("span", homes[i] ? `Put in ${homes[i].name}` : "Becomes an item of its own"),
+      ),
+    );
   show(
     "Import",
     importer,
     null,
     items > 0 && h("p", h("strong", `${items} items`), passkeys ? `, with ${passkeys} passkeys.` : "."),
-    codes.length > 0 && h("p", h("strong", `${codes.length} one-time codes.`), alone ? ` ${alone} will be items of their own.` : ""),
-    matched.map(({ box, text }) => h("label.check", box, text)),
+    codes.length > 0 && [
+      h("p", h("strong", `${codes.length} one-time codes`), `, ${matched} matched to logins. Choose one to change where it goes.`),
+      h("ul.list", codes.map(line)),
+    ],
     notices.length > 0 && [h("h2", "Worth a look"), h("ul.scroll", notices.map((n) => h("li", `${n.entry || "Untitled"}: ${n.message}`)))],
     h(
       "div.buttons",
       action("button.main", "Import", async () => {
-        const joined = matched.filter(({ box }) => box.checked).map(({ i }) => i);
-        const count = await send("import", { joined });
+        const chosen = Object.fromEntries(Object.entries(homes).map(([i, home]) => [i, home.id]));
+        const count = await send("import", { homes: chosen });
         show("Import", home, null, h("p", `Imported ${count}. `, h("strong", "Now delete the export file"), ", and empty the bin."), h("div.buttons", h("button", { type: "button", onclick: importer }, "Import another"), h("button.main", { type: "button", onclick: home }, "Done")));
       }),
       h("button", { type: "button", onclick: importer }, "Cancel"),
     ),
   );
+}
+
+const suggested = (codes) =>
+  Object.fromEntries(codes.flatMap((c, i) => (c.home_id ? [[i, { id: c.home_id, name: c.home }]] : [])));
+
+// Chooses the login code `i` goes in, or none.
+async function pickHome(found, homes, i) {
+  const code = found.codes[i];
+  const choose = (home) => {
+    const next = { ...homes };
+    if (home) next[i] = home;
+    else delete next[i];
+    review(found, next);
+  };
+  const results = h("div");
+  const search = h("input", { type: "search", placeholder: "Search logins", ariaLabel: "Search logins", autofocus: true, oninput: () => draw() });
+  let latest = 0;
+  async function draw() {
+    const mine = ++latest;
+    const { rows } = await send("list", { search: search.value });
+    if (mine !== latest) return;
+    const option = (text, detail, home) =>
+      h(
+        "li",
+        h(
+          "button.open",
+          { type: "button", onclick: () => choose(home), ariaCurrent: homes[i]?.id === home?.id ? "true" : null },
+          h("strong", (homes[i]?.id === home?.id ? "✓ " : "") + text),
+          h("span", detail),
+        ),
+      );
+    results.replaceChildren(
+      h("ul.list", option("None", "Make it an item of its own", null)),
+      h("h2", "Logins"),
+      rows.length
+        ? h("ul.list", rows.map((r) => option(r.title || "Untitled", r.username || "No username", { id: r.id, name: `${r.title} (${r.username})` })))
+        : h("p.quiet", "Nothing matches."),
+    );
+  }
+  await show(`Where ${`${code.issuer} ${code.account}`.trim() || "this code"} goes`, () => review(found, homes), null, search, results);
+  search.style.marginBottom = "14px";
+  await draw();
 }
 
 onChange((locked, over) => {
