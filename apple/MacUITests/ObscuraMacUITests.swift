@@ -7,7 +7,7 @@ final class ObscuraMacUITests: XCTestCase {
     private let master = "lantern gravel mosaic otter"
     private func setting(_ name: String) -> String { ProcessInfo.processInfo.environment[name]! }
 
-    override func setUp() async throws { continueAfterFailure = false }
+    override func setUp() async throws { continueAfterFailure = true }
 
     override func tearDown() async throws {
         picture("end")
@@ -24,7 +24,13 @@ final class ObscuraMacUITests: XCTestCase {
     }
 
     private func click(_ element: XCUIElement, _ seconds: Double = 15, line: UInt = #line) {
-        XCTAssert(element.waitForExistence(timeout: seconds), "no \(element)", line: line)
+        guard element.waitForExistence(timeout: seconds) else {
+            picture("missing at \(line)")
+            let tree = XCTAttachment(string: app.windows.firstMatch.debugDescription)
+            (tree.name, tree.lifetime) = ("tree at \(line)", .keepAlways)
+            add(tree)
+            return XCTFail("no \(element)", line: line)
+        }
         element.click()
     }
 
@@ -33,10 +39,14 @@ final class ObscuraMacUITests: XCTestCase {
         element.typeText(text)
     }
 
-    /// Whatever kind of thing macOS says it is.
-    private func named(_ name: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR title == %@ OR value == %@ OR identifier == %@", name, name, name, name)).firstMatch
+    /// Whatever kind of thing macOS says it is. A row's label is all its words.
+    private func named(_ name: String, in place: XCUIElement? = nil) -> XCUIElement {
+        let words = NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR title == %@ OR value == %@ OR identifier == %@", name, name + ", ", name, name, name)
+        return (place ?? app.windows.firstMatch).descendants(matching: .any).matching(words).firstMatch
     }
+
+    /// The items on the left.
+    private var sidebar: XCUIElement { app.outlines.firstMatch }
 
     private func button(_ name: String) -> XCUIElement { app.buttons[name].firstMatch }
 
@@ -97,7 +107,7 @@ final class ObscuraMacUITests: XCTestCase {
         XCTAssert(wait { self.text(box).count == 20 }, text(box))
         picture("4 generated")
         // Choosing something else asks first.
-        click(app.staticTexts["Test site"].firstMatch)
+        click(named("Test site", in: sidebar))
         click(button("Discard changes"))
         XCTAssert(named("code").waitForExistence(timeout: 10))
     }
@@ -105,7 +115,9 @@ final class ObscuraMacUITests: XCTestCase {
     private func organise() {
         click(button("Organise"))
         picture("5 organise")
-        click(app.staticTexts.matching(NSPredicate(format: "value == 'Another site' OR label == 'Another site'")).element(boundBy: 1))
+        // The list beside the sidebar, whichever kind it is.
+        let list = app.outlines.count > 1 ? app.outlines.element(boundBy: 1) : app.tables.firstMatch
+        click(named("Another site", in: list))
         click(app.popUpButtons.firstMatch)
         click(app.menuItems["New folder…"])
         type("Shopping", into: app.textFields["New folder's name"])
@@ -116,7 +128,7 @@ final class ObscuraMacUITests: XCTestCase {
     }
 
     private func keepAnEdit() {
-        click(app.staticTexts["Test site"].firstMatch)
+        click(named("Test site", in: sidebar))
         click(button("Edit"))
         type(" two", into: app.textFields["Name"])
     }
@@ -125,7 +137,7 @@ final class ObscuraMacUITests: XCTestCase {
         app.typeKey("l", modifierFlags: .command)
         let box = app.secureTextFields["master"]
         XCTAssert(box.waitForExistence(timeout: 10), "it didn't lock")
-        XCTAssertFalse(app.staticTexts["Another site"].exists, "still there when locked")
+        XCTAssertFalse(named("Another site").exists, "still there when locked")
         picture("6 locked")
         type("wrong", into: box)
         click(button("Unlock"))
