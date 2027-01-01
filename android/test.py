@@ -110,6 +110,11 @@ def tap(wanted, seconds=20):
     return n
 
 
+def clear(length):
+    """Empties the box being typed in. Ctrl+A is sometimes missed."""
+    shell("input keyevent MOVE_END" + " DEL" * (length + 3))
+
+
 def type_in(wanted, text):
     for _ in range(4):
         tap_below(wanted)
@@ -129,7 +134,7 @@ def type_in(wanted, text):
             return
         print("typing again:", wanted, len(there), "of", len(text), flush=True)
         tap_below(wanted)
-        shell("input keycombination CTRL_LEFT A; input keyevent DEL")
+        clear(len(there))
     raise AssertionError(f"couldn't type into {wanted!r}")
 
 
@@ -453,7 +458,7 @@ def change(env):
             picture("breached")
             for field in ("Now", "Next", "Again"):
                 tap_below(field)
-                shell("input keycombination CTRL_LEFT A; input keyevent DEL")
+                clear(len(bad))
                 shell("input keyevent BACK")
                 time.sleep(0.5)
     through([], "Everything has new keys.", 40)
