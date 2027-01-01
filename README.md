@@ -16,7 +16,7 @@ Everything is encrypted on your devices; the server only ever holds ciphertext.
 | Extensions: Firefox, Chrome, Edge | written and tested, unreviewed; not in the stores |
 | Web app | written and tested, unreviewed |
 | iPhone and iPad: app and AutoFill | written, tested in the simulator only |
-| macOS app, and AutoFill in Safari | being written |
+| macOS app, with AutoFill and an extension for Safari | written, tested without AutoFill or Safari |
 | Android | written, tested in the emulator only (Android 16) |
 | Sharing between family members | planned |
 
