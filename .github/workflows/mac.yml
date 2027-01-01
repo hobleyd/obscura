@@ -1,0 +1,35 @@
+name: mac
+
+on:
+  push:
+    branches: [main]
+    paths: ["apple/**", "crates/**", "Cargo.*", "extension/src/**", "extension/safari.json", "scripts/build-ios.sh", "scripts/build-safari.sh", "scripts/*mac*", "scripts/swift-bindings.sh", ".github/workflows/mac.yml"]
+
+concurrency:
+  group: mac
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          brew install --quiet xcodegen
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - run: ./scripts/build-ios.sh mac
+      - run: ./scripts/test-mac.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mac
+          path: |
+            target/mac/pictures
+            target/mac/*.log

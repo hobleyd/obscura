@@ -89,6 +89,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             excluded: (r.excludedCredentials ?? []).map(\.credentialID))))
     }
 
+    #if os(iOS) // a Mac has no such thing
     override func performWithoutUserInteractionIfPossible(savePasswordRequest: ASSavePasswordRequest) { cancel(.userInteractionRequired) }
 
     override func prepareInterface(for request: ASSavePasswordRequest) {
@@ -98,6 +99,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             place: place(service), display: display, title: request.title ?? display,
             user: request.credential.user, password: request.credential.password)))
     }
+    #endif
 
     override func prepareInterfaceForExtensionConfiguration() { show(.welcome) }
 
@@ -135,7 +137,11 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             relyingParty: ask.site, clientDataHash: ask.hash, credentialID: id, attestationObject: made.attestationObject))
     }
 
-    func finishSaving() { extensionContext.completeSavePasswordRequest() }
+    func finishSaving() {
+        #if os(iOS)
+        extensionContext.completeSavePasswordRequest()
+        #endif
+    }
     func finishConfiguring() { extensionContext.completeExtensionConfigurationRequest() }
 
     // ---- drawing ----

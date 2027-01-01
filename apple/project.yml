@@ -80,7 +80,7 @@ targets:
       path: Generated/AutoFill-Info.plist
       properties:
         <<: *info
-        NSExtension: &extension
+        NSExtension:
           NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).CredentialProviderViewController
           NSExtensionAttributes:
@@ -130,7 +130,15 @@ targets:
       path: Generated/MacAutoFill-Info.plist
       properties:
         <<: *mac
-        NSExtension: *extension
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).CredentialProviderViewController
+          NSExtensionAttributes:
+            ASCredentialProviderExtensionCapabilities:
+              ProvidesPasswords: true
+              ProvidesPasskeys: true
+              ProvidesOneTimeCodes: true
+              ShowsConfigurationUI: true
   # The icon in Safari's password boxes. It asks the app, and has none of its
   # code, keys or files.
   ObscuraMacSafari:

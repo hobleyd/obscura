@@ -21,7 +21,7 @@ STATUS=0
 TEST_RUNNER_SERVER=$OBSCURA_ORIGIN TEST_RUNNER_INVITE=$(target/debug/obscura-server invite Test) \
   xcodebuild test -quiet -project apple/Obscura.xcodeproj -scheme ObscuraMac -destination "platform=macOS,arch=arm64" \
   -derivedDataPath target/xcode-mac -resultBundlePath "$OUT/result.xcresult" \
-  CODE_SIGN_IDENTITY=- OBSCURA_TEST=OBSCURA_TEST OBSCURA_SUFFIX=-Test || STATUS=$?
+  -IDEBuildingContinueBuildingAfterErrors=YES CODE_SIGN_IDENTITY=- OBSCURA_TEST=OBSCURA_TEST OBSCURA_SUFFIX=-Test || STATUS=$?
 if [ -d "$OUT/result.xcresult" ]; then
   xcrun xcresulttool export attachments --path "$OUT/result.xcresult" --output-path "$OUT/pictures" > /dev/null || true
   xcrun xcresulttool get test-results tests --path "$OUT/result.xcresult" | grep -E '"name" : ".*(failed|XCT|error|Failed)' || true

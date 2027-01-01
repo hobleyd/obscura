@@ -199,10 +199,10 @@ let first = await offer("ask", shop)
 check(first["value"]?["offer"] == .bool(true), what: "nothing saved there yet: \(first)")
 let choice = await offer("make", shop, ["most": .int(12)])
 check(choice["value"]?["password"]?.text.count == 12, choice["value"]?["phrase"] == .null, what: "within the page's limit: \(choice)")
-let kept = await offer("use", shop, ["password": .string("made-in-safari"), "username": .string("me")])
-let shopId = kept["value"]?["id"]?.text ?? ""
+let stored = await offer("use", shop, ["password": .string("made-in-safari"), "username": .string("me")])
+let shopId = stored["value"]?["id"]?.text ?? ""
 let shopItem = try await app.item(shopId)
-check(shopItem.title == "shop.example", shopItem.username == "me", shopItem.password == "made-in-safari", what: "saved: \(kept)")
+check(shopItem.title == "shop.example", shopItem.username == "me", shopItem.password == "made-in-safari", what: "saved: \(stored)")
 let (then, ours) = (await offer("ask", shop), await offer("ask", shop, ["id": .string(shopId)]))
 check(then["value"]?["offer"] == .bool(false), ours["value"]?["offer"] == .bool(true), what: "only the page that made it may go on")
 _ = await offer("use", shop, ["id": .string(shopId), "password": .string("another-in-safari")])
