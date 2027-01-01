@@ -195,11 +195,12 @@ follows in each browser.
   content security policy allows no outside code, and no page parses HTML.
 - **No fill button inside web pages**, where a site could disguise or cover it.
   Filling starts from the toolbar or a shortcut.
-- **What is filled.** Each frame gets a login only if its own origin matches the
-  item, so a site gets nothing by being embedded, or by embedding. Invisible
-  boxes and those marked for a new password are skipped. On another site the
-  person is shown its exact name first, and the approval covers that origin
-  only: if the page moves on meanwhile, nothing is filled or added.
+- **What is filled.** Each frame gets a login, and the current one-time code if
+  it asks for one, only if its own origin matches the item, so a site gets
+  nothing by being embedded, or by embedding. Invisible boxes and those marked
+  for a new password are skipped. On another site the person is shown its exact
+  name first, and the approval covers that origin only: if the page moves on
+  meanwhile, nothing is filled or added.
 - **Passkeys.** `page.js` replaces `navigator.credentials` among the page's own
   scripts, so it is treated as part of the page: the origin always comes from
   the browser. Requests from a frame of another site, or a page nobody has

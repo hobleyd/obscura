@@ -27,6 +27,7 @@ LOGIN = "<form onsubmit='return false'><input name=search><input name=email type
 PAGES = {
     "/login": LOGIN,
     "/code": "<input name=otp autocomplete=one-time-code>",
+    "/together": "<form><input placeholder=Username><input type=password placeholder=Password><input autocomplete=one-time-code inputmode=numeric placeholder='123 456'><input autocomplete=one-time-code style='opacity:0'></form>",
     "/signup": "<input name=email type=email><input type=password autocomplete=new-password name=pw>",
     "/hidden": "<form><input name=email type=email><input name=pw type=password style='opacity:0'></form>",
     "/frames": LOGIN + "<iframe width=400 height=200 src='http://127.0.0.1:%d/login'></iframe><iframe sandbox srcdoc='<input type=password>'></iframe>",
@@ -200,6 +201,14 @@ def flow(browser, server, site):
     ui(popup, fill + "await says('Filled')")
     now = time.time()
     assert browser.run(page, values)[0] in (totp(now), totp(now - 30))
+    browser.close(page)
+
+    step("fill a login and its code in one form, but no invisible box")
+    page = visit(here + "/together")
+    ui(popup, fill + "await says('Filled')")
+    now = time.time()
+    got = browser.run(page, values)
+    assert got[:2] == ["me@example.com", "hunter2-Ünïcode"] and got[2] in (totp(now), totp(now - 30)) and got[3] == "", got
     browser.close(page)
 
     step("offer to add a site it isn't for")

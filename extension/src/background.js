@@ -28,7 +28,7 @@ async function inPage(tabId, func, args = [], frameIds) {
   }
 }
 
-/// Fills an item's login, or its code where only that is asked for. Only
+/// Fills an item's login and its code, whichever of them is asked for. Only
 /// frames the item belongs to are given anything; `shown` allows one other
 /// site: the one the person was shown and agreed to.
 async function fill(tabId, id, shown) {
@@ -47,9 +47,10 @@ async function fill(tabId, id, shown) {
     if (result.login) {
       const args = [result.origin, item.username ?? "", item.password ?? ""];
       done = (await inPage(tabId, fillLogin, args, [frameId]))[0]?.result;
-    } else if (result.code && item.totp?.length) {
+    }
+    if (result.code && item.totp?.length) {
       const [{ code }] = JSON.parse(mine.codes(id, now()));
-      done = (await inPage(tabId, fillCode, [result.origin, code], [frameId]))[0]?.result;
+      done = (await inPage(tabId, fillCode, [result.origin, code], [frameId]))[0]?.result || done;
     }
     if (done) filled++;
   }
