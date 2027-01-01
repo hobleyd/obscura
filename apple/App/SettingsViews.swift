@@ -31,6 +31,7 @@ struct SettingsView: View {
             }
             Section {
                 NavigationLink("Import from Bitwarden or 2FAS", value: Page.importing)
+                NavigationLink("How new passwords are made", value: Page.recipe)
                 NavigationLink("Change the master password", value: Page.newPassword)
                 NavigationLink("Devices signed in", value: Page.devices)
                 NavigationLink("Show the emergency kit", value: Page.showKit)
@@ -50,6 +51,81 @@ struct SettingsView: View {
     private func check() async {
         autofill = await ASCredentialIdentityStore.shared.state().isEnabled
         await Suggestions.update(from: model.keeper)
+    }
+}
+
+/// How new passwords and pass phrases are made. The core fills in what's missing.
+struct Recipe: Codable, Equatable {
+    static let key = "recipe"
+
+    var length: Int
+    var symbols: String
+    var words: Int
+    var separator: String
+
+    /// The nearest to `text` that can be followed; empty for the usual one.
+    init(_ text: String) throws { self = try JSONDecoder().decode(Self.self, from: Data(recipe(text: text).utf8)) }
+
+    var text: String { get throws { String(decoding: try JSONEncoder().encode(self), as: UTF8.self) } }
+}
+
+struct RecipeView: View {
+    @AppStorage(Recipe.key) private var kept = ""
+    @State private var now: Recipe?
+    @State private var examples = ["", ""]
+    @State private var problem: String?
+
+    private static let separators = [
+        ("-", "Hyphen"), (" ", "Space"), (".", "Full stop"), (",", "Comma"), ("_", "Underscore"), ("+", "Plus"), ("=", "Equals"),
+        ("/", "Slash"), (":", "Colon"),
+    ]
+
+    var body: some View {
+        Form {
+            ProblemRow(problem: problem)
+            if let now {
+                let recipe = Binding { now } set: { set($0) }
+                Section {
+                    Stepper("Characters: \(now.length)", value: recipe.length, in: 8...128)
+                    ExactField(name: "Special characters", text: recipe.symbols, prompt: "None").monospaced()
+                    Text(examples[0]).monospaced().accessibilityIdentifier("example")
+                } header: {
+                    Text("Passwords")
+                } footer: {
+                    Text("Take out any special characters that a site refuses, or all of them for letters and digits only.")
+                }
+                Section("Pass phrases") {
+                    Stepper("Words: \(now.words)", value: recipe.words, in: 4...12)
+                    Picker("Between them", selection: recipe.separator) {
+                        ForEach(Self.separators, id: \.0) { Text($0.1).tag($0.0) }
+                    }
+                    Text(examples[1]).monospaced().accessibilityIdentifier("phrase example")
+                }
+            }
+        }
+        .navigationTitle("New passwords")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { if now == nil { attempt { try use(Recipe(kept)) } } }
+    }
+
+    /// What's shown is what's kept: the core drops what it can't use.
+    private func set(_ new: Recipe) {
+        attempt {
+            let tidy = try Recipe(new.text)
+            kept = try tidy.text
+            try use(tidy)
+        }
+    }
+
+    private func use(_ recipe: Recipe) throws {
+        let text = try recipe.text
+        examples = [try generate(recipe: text, phrase: false), try generate(recipe: text, phrase: true)]
+        now = recipe
+        problem = nil
+    }
+
+    private func attempt(_ work: () throws -> Void) {
+        do { try work() } catch { problem = Problem.words(for: error) }
     }
 }
 

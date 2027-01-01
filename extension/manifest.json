@@ -8,7 +8,8 @@
   "host_permissions": ["https://*/*", "http://*/*"],
   "content_scripts": [
     { "matches": ["https://*/*", "http://localhost/*"], "js": ["relay.js"], "run_at": "document_start", "all_frames": true },
-    { "matches": ["https://*/*", "http://localhost/*"], "js": ["page.js"], "run_at": "document_start", "all_frames": true, "world": "MAIN" }
+    { "matches": ["https://*/*", "http://localhost/*"], "js": ["page.js"], "run_at": "document_start", "all_frames": true, "world": "MAIN" },
+    { "matches": ["https://*/*", "http://*/*"], "js": ["offer.js"], "run_at": "document_idle", "all_frames": true }
   ],
   "content_security_policy": {
     "extension_pages": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"

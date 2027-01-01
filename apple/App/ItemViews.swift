@@ -196,6 +196,7 @@ struct EditView: View {
     @State private var problem: String?
     @State private var changed = false
     @State private var leaving = false
+    @AppStorage(Recipe.key) private var recipe = ""
 
     /// A stray swipe back mustn't lose a new password.
     private var unsaved: Bool { changed || !address.isEmpty || !secret.isEmpty }
@@ -236,7 +237,8 @@ struct EditView: View {
             TextField("Name", text: item.title).accessibilityIdentifier("Name")
             ExactField(name: "Username", text: item.username).keyboardType(.emailAddress)
             ExactField(name: "Password", text: item.password).monospaced()
-            Button("Generate a new password") { item.wrappedValue.password = generate(length: 20, symbols: true) }
+            Button("Generate a password") { make(phrase: false) }
+            Button("Generate a pass phrase") { make(phrase: true) }
         }
         Section { FolderPicker(folder: item.folder) }
         Section {
@@ -266,6 +268,13 @@ struct EditView: View {
         }
         Section("Notes") { TextField("Notes", text: item.notes, axis: .vertical).lineLimit(2...) }
         if let id { Section { DeleteButton(ids: [id]) { model.path = [] } } }
+    }
+
+    private func make(phrase: Bool) {
+        do {
+            item?.password = try generate(recipe: recipe, phrase: phrase)
+            changed = true
+        } catch { problem = Problem.words(for: error) }
     }
 
     private func save() async throws {

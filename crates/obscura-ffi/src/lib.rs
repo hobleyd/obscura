@@ -374,8 +374,13 @@ pub fn breach_query(password: String) -> Outcome<String> {
 }
 
 #[uniffi::export]
-pub fn generate(length: u32, symbols: bool) -> String {
-    facade::generate(length as usize, symbols)
+pub fn recipe(text: &str) -> Outcome<String> {
+    Ok(facade::recipe(text)?)
+}
+
+#[uniffi::export]
+pub fn generate(recipe: &str, phrase: bool) -> Outcome<String> {
+    Ok(facade::generate(recipe, phrase)?)
 }
 
 #[uniffi::export]

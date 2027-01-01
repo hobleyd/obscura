@@ -3,10 +3,10 @@
 // things. Pages only draw what this tells them.
 
 import { changed, disk, memory, prepare } from "./platform.js";
-import init, { Join, Obscura, breach_query, check_id, generate, origin, totp, website } from "./wasm/obscura.js";
+import init, { Join, Obscura, breach_query, check_id, generate, origin, recipe, totp, website } from "./wasm/obscura.js";
 
 const FULL_UNLOCK = 14 * 24 * 3600; // then the password again, whatever happens
-const DEFAULTS = { lockAfter: 15 };
+const DEFAULTS = { lockAfter: 15, recipe: "" }; // the core has the usual recipe
 
 export let vault = null; // Obscura, while unlocked
 export let troubled = false; // what the toolbar's "!" says
@@ -43,6 +43,11 @@ export async function settings() {
   return { ...DEFAULTS, ...(await disk.get("settings")).settings };
 }
 
+async function chosen() {
+  const now = await settings();
+  return { ...now, recipe: JSON.parse(recipe(now.recipe)) };
+}
+
 async function expired() {
   const { session, times } = await memory.get(["session", "times"]);
   if (!session || !times) return true;
@@ -68,7 +73,7 @@ export async function lock() {
   vault = null;
   importing = false;
   troubled = false; // until the next sync says
-  await memory.remove(["session", "times", "plan"]);
+  await memory.remove(["session", "times", "plan", "made"]);
   tell();
 }
 
@@ -293,7 +298,7 @@ export const commands = {
   async state() {
     const { profile } = await disk.get("profile");
     const { status } = await memory.get("status");
-    return { ready: Boolean(profile), unlocked: Boolean(vault), unsent: vault?.unsent() ?? 0, newcomers: newcomers(), status, settings: await settings() };
+    return { ready: Boolean(profile), unlocked: Boolean(vault), unsent: vault?.unsent() ?? 0, newcomers: newcomers(), status, settings: await chosen() };
   },
 
   async create({ server, invite, password, device }) {
@@ -424,7 +429,7 @@ export const commands = {
     sync();
   },
 
-  generate: ({ length, symbols }) => generate(length, symbols),
+  generate: async ({ phrase }) => generate((await settings()).recipe, Boolean(phrase)),
   website: ({ address, exact }) => JSON.parse(website(address, exact)),
   totp: ({ text }) => JSON.parse(totp(text)),
 
@@ -446,10 +451,14 @@ export const commands = {
 
   devices: async () => JSON.parse(await asMe("GET", "/devices")),
 
-  async settings({ lockAfter }) {
-    const value = Number(lockAfter);
-    if (![0, 1, 5, 15, 60, 240].includes(value)) throw new Error("unexpected data");
-    await disk.set({ settings: { lockAfter: value } });
+  /// Changes those given, and says what all of them are now.
+  async settings({ lockAfter, recipe: wanted }) {
+    const next = await settings();
+    if (lockAfter !== undefined) next.lockAfter = Number(lockAfter);
+    if (![0, 1, 5, 15, 60, 240].includes(next.lockAfter)) throw new Error("unexpected data");
+    if (wanted) next.recipe = recipe(JSON.stringify(wanted));
+    await disk.set({ settings: next });
+    return chosen();
   },
 };
 

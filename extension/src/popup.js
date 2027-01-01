@@ -573,7 +573,11 @@ async function edit(id, it) {
         field("Name", { name: "title", value: it.title ?? "", required: true, autofocus: !it.title }),
         field("Username", { name: "username", value: it.username ?? "" }),
         h("label", "Password", secret),
-        action("button.plain", "Generate a new password", async () => (secret.value = await send("generate", { length: 20, symbols: true }))),
+        h(
+          "div.pair",
+          action("button.plain", "Generate a password", async () => (secret.value = await send("generate", { phrase: false }))),
+          action("button.plain", "Generate a pass phrase", async () => (secret.value = await send("generate", { phrase: true }))),
+        ),
         folder.parts,
         h("h2", "Websites and apps"),
         sites,
@@ -619,6 +623,43 @@ function remove(ids, title, back, done = home) {
 
 const LOCKS = [[1, "1 minute"], [5, "5 minutes"], [15, "15 minutes"], [60, "1 hour"], [240, "4 hours"], [0, web ? "When this page closes" : "When the browser closes"]];
 
+const SEPARATORS = { "-": "Hyphen  -", " ": "Space", ".": "Full stop  .", ",": "Comma  ,", _: "Underscore  _", "+": "Plus  +", "=": "Equals  =", "/": "Slash  /", ":": "Colon  :" };
+
+/// How new passwords and pass phrases are made, with one of each to look at.
+function recipeFields() {
+  const number = (least, most) => h("input", { type: "number", min: least, max: most });
+  const length = number(8, 128);
+  const symbols = h("input", { className: "mono", autocomplete: "off", spellcheck: false });
+  const words = number(4, 12);
+  const separator = h("select", Object.entries(SEPARATORS).map(([value, name]) => h("option", { value }, name)));
+  const examples = [h("p.mono.example"), h("p.mono.example")];
+  const draw = async ({ recipe }) => {
+    length.value = recipe.length;
+    symbols.value = recipe.symbols;
+    words.value = recipe.words;
+    separator.value = recipe.separator;
+    for (const [i, el] of examples.entries()) el.textContent = await send("generate", { phrase: i === 1 });
+  };
+  const box = h(
+    "div",
+    h("h2", "New passwords"),
+    h("div.pair", h("label", "Characters", length), h("label", "Special characters to use", symbols)),
+    h("p.quiet.small", "Take out any that a site refuses, or all of them for letters and digits only."),
+    examples[0],
+    h("h2", "New pass phrases"),
+    h("div.pair", h("label", "Words", words), h("label", "Between them", separator)),
+    examples[1],
+  );
+  box.onchange = async () => {
+    const recipe = { length: Math.max(0, Math.round(Number(length.value))), symbols: symbols.value, words: Math.max(0, Math.round(Number(words.value))), separator: separator.value };
+    // What it says is used: out of range becomes the nearest that isn't.
+    await draw(await send("settings", { recipe }));
+    toast("Saved");
+  };
+  draw(state.settings);
+  return box;
+}
+
 async function settings() {
   await show(
     "Settings",
@@ -634,6 +675,8 @@ async function settings() {
       ),
     ),
     h("p.quiet.small", web ? "It also locks when you close or reload this page." : "It also locks when your screen does, and asks for your password at least every 14 days."),
+    recipeFields(),
+    h("h2", "Your account"),
     h(
       "div.stack",
       h("button", { type: "button", onclick: () => (web ? importer() : open("import")) }, "Import from Bitwarden or 2FAS"),

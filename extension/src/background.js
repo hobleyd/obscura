@@ -2,8 +2,8 @@
 // or answers passkey requests. Pages and content scripts are not trusted with
 // anything they don't need; popup.js and prompt.js only draw what this says.
 
-import { commands, keep, lock, need, now, onVault, ready, run, started, sync, tick, touch, troubled, vault } from "./core.js";
-import { may_use } from "./wasm/obscura.js";
+import { commands, keep, lock, need, now, onVault, ready, run, settings, started, sync, tick, touch, troubled, vault } from "./core.js";
+import { generate, may_use, recipe, website } from "./wasm/obscura.js";
 import { fillCode, fillLogin, survey } from "./fill.js";
 
 const ext = globalThis.browser ?? globalThis.chrome;
@@ -233,6 +233,91 @@ const prompt = {
   },
 };
 
+// ---- new passwords, offered in pages ----
+
+// offer.js asks, from inside a page, so a page that took over its process could
+// ask the same. It learns whether there's a login for its own site, and can add
+// one there if there isn't. Nothing here gives it anything from the vault.
+
+const saved = (site) => JSON.parse(vault.list(site, "")).some((row) => row.matches === 2 && row.password);
+
+/// The logins made this way since the browser started, and for which site: the
+/// only ones a page can change.
+const made = async () => (await ext.storage.session.get("made")).made ?? {};
+
+/// The site asking, in the browser's words. None for someone else's page inside
+/// another.
+function asking({ frameId, origin, tab, url }) {
+  const site = origin ?? new URL(url).origin;
+  return /^https?:/.test(site) && (frameId === 0 || new URL(tab.url).origin === site) ? site : null;
+}
+
+async function typedName({ tab, frameId }, site) {
+  const [{ result }] = await inPage(tab.id, survey, [true], [frameId]);
+  return result?.origin === site ? result.typed.username.slice(0, 300) : "";
+}
+
+const offers = {
+  async ask(site, { id }) {
+    return { offer: Boolean(vault) && (!saved(site) || (await made())[id] === site) };
+  },
+
+  /// `most` is the longest the page takes.
+  async make(_, { most }) {
+    need();
+    const wanted = JSON.parse(recipe((await settings()).recipe));
+    if (Number.isInteger(most)) wanted.length = Math.min(wanted.length, Math.max(most, 0));
+    const text = JSON.stringify(wanted);
+    const phrase = generate(text, true);
+    return { password: generate(text, false), phrase: phrase.length > most ? null : phrase };
+  },
+
+  async use(site, { id, password }, sender) {
+    if (typeof password !== "string" || password.length < 8 || password.length > 200) throw new Error("unexpected data");
+    const username = await typedName(sender, site);
+    const known = await made();
+    const mine = need();
+    const again = known[id] === site;
+    if (!again && saved(site)) throw new Error("there's a login for this site already");
+    const item = again
+      ? { ...JSON.parse(mine.get(id)), password }
+      : { title: new URL(site).hostname.replace(/^www\./, ""), username, password, associations: [JSON.parse(website(site, false))] };
+    const at = mine.save(again ? id : undefined, JSON.stringify(item), now());
+    await ext.storage.session.set({ made: { ...known, [at]: site } });
+    await keep();
+    await touch();
+    sync();
+    return { id: at };
+  },
+
+  /// The username may have been typed, or changed, since.
+  async named(site, { id }, sender) {
+    if ((await made())[id] !== site) return;
+    const username = await typedName(sender, site);
+    const mine = need();
+    const item = JSON.parse(mine.get(id));
+    if (!username || item.username === username) return;
+    mine.save(id, JSON.stringify({ ...item, username }), now());
+    await keep();
+    sync();
+  },
+};
+
+async function offer(message, sender) {
+  try {
+    await ready();
+    const site = asking(sender);
+    if (!site) return { value: { offer: false } };
+    return { value: (await offers[message.offer](site, message, sender)) ?? null };
+  } catch (e) {
+    return { error: String(e?.message ?? e) };
+  }
+}
+
+onVault(async () => {
+  for (const { id } of await ext.tabs.query({ active: true })) ext.tabs.sendMessage(id, { offer: "changed" }).catch(() => {});
+});
+
 // ---- the popup's requests ----
 
 const { list } = commands;
@@ -264,8 +349,14 @@ Object.assign(commands, {
 });
 
 ext.runtime.onMessage.addListener((message, sender, reply) => {
-  // Only our own pages. Content scripts have our id too, but not our address.
-  const ours = sender.id === ext.runtime.id && sender.url?.startsWith(ext.runtime.getURL(""));
+  // Only our own pages get to do more than `offers`. Content scripts have our id
+  // too, but not our address.
+  if (sender.id !== ext.runtime.id) return false;
+  const ours = sender.url?.startsWith(ext.runtime.getURL(""));
+  if (!ours && sender.tab && Object.hasOwn(offers, message.offer)) {
+    offer(message, sender).then(reply);
+    return true;
+  }
   if (!ours || !Object.hasOwn(commands, message.command)) return false;
   run(message).then(reply);
   return true;

@@ -115,6 +115,7 @@ final class ObscuraUITests: XCTestCase {
         app.launch()
         createAccount()
         addLogin()
+        makePasswords()
         turnOnAutoFill()
         try passkeyInSafari()
         try passwordInSafari()
@@ -205,6 +206,29 @@ final class ObscuraUITests: XCTestCase {
         tap(app.navigationBars.buttons.firstMatch)
         XCTAssert(app.staticTexts["Plain site"].waitForExistence(timeout: 5))
         picture("3 home")
+    }
+
+    private func makePasswords() {
+        tap(app.buttons["Settings"])
+        tap(app.buttons["How new passwords are made"])
+        let phrase = app.staticTexts["phrase example"]
+        XCTAssert(phrase.waitForExistence(timeout: 10))
+        XCTAssertEqual(phrase.label.split(separator: "-").count, 5, phrase.label)
+        tap(app.steppers.element(boundBy: 1).buttons.element(boundBy: 1))
+        XCTAssert(app.staticTexts["Words: 6"].waitForExistence(timeout: 5))
+        picture("3 recipe")
+        tap(app.navigationBars.buttons.firstMatch)
+        tap(app.navigationBars.buttons.firstMatch)
+        tap(app.buttons["Add"])
+        let box = app.textFields["Password"]
+        tap(app.buttons["Generate a pass phrase"])
+        XCTAssertEqual((box.value as? String)?.split(separator: "-").count, 6, "\(box.value ?? "")")
+        tap(app.buttons["Generate a password"])
+        XCTAssertEqual((box.value as? String)?.count, 20, "\(box.value ?? "")")
+        picture("3 generated")
+        tap(app.buttons["Cancel"])
+        tap(app.buttons["Discard changes"])
+        XCTAssert(app.staticTexts["Plain site"].waitForExistence(timeout: 5))
     }
 
     private func turnOnAutoFill() {

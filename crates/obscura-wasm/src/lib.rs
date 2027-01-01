@@ -251,8 +251,13 @@ pub fn breach_query(password: String) -> Js<String> {
 }
 
 #[wasm_bindgen]
-pub fn generate(length: usize, symbols: bool) -> String {
-    facade::generate(length, symbols)
+pub fn recipe(text: &str) -> Js<String> {
+    Ok(facade::recipe(text)?)
+}
+
+#[wasm_bindgen]
+pub fn generate(recipe: &str, phrase: bool) -> Js<String> {
+    Ok(facade::generate(recipe, phrase)?)
 }
 
 #[wasm_bindgen]

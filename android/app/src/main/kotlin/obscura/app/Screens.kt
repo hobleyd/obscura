@@ -37,6 +37,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -56,15 +57,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Row as Line
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import java.io.IOException
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import obscura.core.generate
+import obscura.core.recipe
 import obscura.core.totp
 import obscura.core.website
 import org.json.JSONObject
@@ -89,6 +94,7 @@ fun Root(model: Model) {
         page is Page.ShowKit -> KitScreen(model, page.kit, back)
         page == Page.Settings -> SettingsScreen(model, back, to)
         page == Page.Devices -> DevicesScreen(model, back, to)
+        page == Page.Recipe -> RecipeScreen(model, back)
         page == Page.NewPassword -> NewPasswordScreen(model, back)
         page is Page.Folder -> FolderScreen(model, page.name, back, to)
         page == Page.Organise -> OrganiseScreen(model, back)
@@ -674,7 +680,10 @@ private fun EditScreen(model: Model, id: String?, back: () -> Unit) {
         Field("Username", it.username, { new -> set { username = new } }, kind = KeyboardType.Email)
         // Shown, as a password being changed should be; its keyboard learns nothing.
         Field("Password", it.password, { new -> set { password = new } }, kind = KeyboardType.Password, mono = true)
-        TextButton({ set { password = generate(20u, true) } }) { Text("Generate a new password") }
+        FlowRow {
+            TextButton({ set { password = generate(model.keeper.recipe, false) } }) { Text("Generate a password") }
+            TextButton({ set { password = generate(model.keeper.recipe, true) } }) { Text("Generate a pass phrase") }
+        }
 
         FolderField(model, it.folder) { new -> set { folder = new } }
 
@@ -752,6 +761,7 @@ private fun SettingsScreen(model: Model, back: () -> Unit, to: (Page) -> Unit) {
         Note("In Chrome, also choose Settings, Autofill services, Autofill using another service.")
         HorizontalDivider()
         Choose("Import from Bitwarden or 2FAS", "") { to(Page.Import) }
+        Choose("How new passwords are made", "") { to(Page.Recipe) }
         Choose("Change the master password", "") { to(Page.NewPassword) }
         Choose("Devices signed in", "") { to(Page.Devices) }
         Choose("Show the emergency kit", "") { to(Page.AskKit) }
@@ -761,6 +771,46 @@ private fun SettingsScreen(model: Model, back: () -> Unit, to: (Page) -> Unit) {
         Note("Obscura locks ${Model.GRACE / 1000} seconds after you leave it.")
     }
 }
+
+private val SEPARATORS = listOf("-" to "Hyphen", " " to "Space", "." to "Full stop", "," to "Comma", "_" to "Underscore", "+" to "Plus", "=" to "Equals", "/" to "Slash", ":" to "Colon")
+
+/** How new passwords and pass phrases are made, with one of each to look at. */
+@Composable
+private fun RecipeScreen(model: Model, back: () -> Unit) {
+    var now by remember { mutableStateOf(JSONObject(recipe(model.keeper.recipe))) }
+    // What's shown is what's kept: the core drops what it can't use.
+    fun set(name: String, value: Any) {
+        val next = recipe(JSONObject(now.toString()).put(name, value).toString())
+        model.keeper.recipe = next
+        now = JSONObject(next)
+    }
+    Screen("New passwords", back) {
+        Heading("Passwords")
+        Count("Characters", now.getInt("length"), 8..64) { set("length", it) }
+        Field("Special characters to use", now.getString("symbols"), { set("symbols", it) }, kind = KeyboardType.Password, mono = true)
+        Note("Take out any that a site refuses, or all of them for letters and digits only.")
+        Example(remember(now) { generate(now.toString(), false) })
+        Heading("Pass phrases")
+        Count("Words", now.getInt("words"), 4..12) { set("words", it) }
+        Note("Between them")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SEPARATORS.forEach { (mark, name) -> FilterChip(now.getString("separator") == mark, { set("separator", mark) }, { Text(name) }) }
+        }
+        Example(remember(now) { generate(now.toString(), true) })
+    }
+}
+
+@Composable
+private fun Count(name: String, value: Int, range: IntRange, change: (Int) -> Unit) = Column {
+    Text("$name: $value")
+    Slider(
+        value.toFloat(), { if (it.roundToInt() != value) change(it.roundToInt()) }, Modifier.semantics { contentDescription = name },
+        valueRange = range.first.toFloat()..range.last.toFloat(), steps = range.last - range.first - 1,
+    )
+}
+
+@Composable
+private fun Example(text: String) = Text(text, Modifier.testTag("example"), fontFamily = FontFamily.Monospace)
 
 @Composable
 private fun DevicesScreen(model: Model, back: () -> Unit, to: (Page) -> Unit) {

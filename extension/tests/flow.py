@@ -6,7 +6,8 @@
 
 FIREFOX, CHROME and EDGE name the browsers to run, if not those
 installed. Needs python3-cryptography, to check passkeys as a website would. With
-SHOTS=<folder>, saves pictures of the popup.
+SHOTS=<folder>, saves pictures of the popup. ONLY=passwords does just the icon that
+offers new ones.
 """
 
 import base64, hashlib, hmac, http.server, json, os, pathlib, secrets, struct, subprocess, sys, tempfile, threading, time
@@ -29,6 +30,8 @@ PAGES = {
     "/code": "<input name=otp autocomplete=one-time-code>",
     "/together": "<form><input placeholder=Username><input type=password placeholder=Password><input autocomplete=one-time-code inputmode=numeric placeholder='123 456'><input autocomplete=one-time-code style='opacity:0'></form>",
     "/signup": "<input name=email type=email><input type=password autocomplete=new-password name=pw>",
+    "/join": "<body style='background:#fff'><form onsubmit='return false'><p><input name=email type=email><p style='position:relative;width:300px'><input name=pw type=password autocomplete=new-password style='width:300px;height:36px;box-sizing:border-box'><button type=button id=eye style='position:absolute;right:4px;top:4px;height:28px;width:40px'>see</button><p><input name=again type=password style='width:300px'><p><input name=pin type=password maxlength=4><input name=current-password type=password></form>",
+    "/short": "<input name=pw type=password maxlength=12 style='width:300px'><dialog style='transform:scale(1)'><input name=inside type=password style='width:300px'></dialog>",
     "/hidden": "<form><input name=email type=email><input name=pw type=password style='opacity:0'></form>",
     "/frames": LOGIN + "<iframe width=400 height=200 src='http://127.0.0.1:%d/login'></iframe><iframe sandbox srcdoc='<input type=password>'></iframe>",
     "/passkey": "<button id=touch>Touch</button>",
@@ -168,6 +171,9 @@ def flow(browser, server, site):
         text = "const ext = globalThis.browser ?? chrome; return await ext.action.getBadgeText({ tabId: args[0] });"
         return browser.run(popup, text, tab_of(page))
 
+    if os.environ.get("ONLY") == "passwords":
+        return new_passwords(browser, ui, popup, here, elsewhere, visit, tab_of, shot, step)
+
     step("fill it where it belongs")
     page = visit(here + "/login")
     shot(popup, "4-home")
@@ -251,6 +257,7 @@ def flow(browser, server, site):
     browser.close(page)
 
     passkeys(browser, ui, popup, here, shot, step)
+    new_passwords(browser, ui, popup, here, elsewhere, visit, tab_of, shot, step)
 
     step("carry on after being unloaded")
     browser.unload_background()
@@ -399,6 +406,165 @@ def flow(browser, server, site):
     shot(popup, "8-devices")
 
     new_keys(browser, ui, popup, server, kit, shot, step)
+
+
+def new_passwords(browser, ui, popup, here, elsewhere, visit, tab_of, shot, step):
+    """The icon in a page's password boxes."""
+    ask = """const ext = globalThis.browser ?? chrome;
+      const ask = async (command, args) => { const { value, error } = await ext.runtime.sendMessage({ command, ...args }); if (error) throw new Error(error); return value; };"""
+    # Nothing in the page can see these: only an extension can look inside.
+    inside = """const ext = globalThis.browser ?? chrome;
+      const [{ result }] = await ext.scripting.executeScript({ target: { tabId: args[0] }, func: () => {
+        const middle = (el) => { const b = el.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2, b.width]; };
+        return [...document.querySelectorAll("div")].map((host) => [host, globalThis.chrome?.dom?.openOrClosedShadowRoot?.(host) ?? host.openOrClosedShadowRoot]).filter(([, root]) => root)
+          .map(([host, root]) => ({ at: middle(host), hidden: getComputedStyle(host).display === "none", text: root.querySelector("[role=dialog]")?.innerText ?? "",
+            buttons: [...root.querySelectorAll("[role=dialog] button")].map((b) => ({ text: b.innerText, at: middle(b) })) }));
+      } });
+      return result;"""
+    icons = lambda page: browser.run(popup, inside, tab_of(page))
+    boxes = """return [...document.querySelectorAll("input")].map((i) => { const b = i.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; })"""
+    values = "return Object.fromEntries([...document.querySelectorAll('input')].map((i) => [i.name, i.value]))"
+
+    def one(page, count=1):
+        return until("the icons", lambda: (found := icons(page)) and len(found) == count and found)
+
+    def press(page, at):
+        browser.click_at(page, at[0], at[1])
+
+    def card(page, says):
+        return until(says, lambda: next((i for i in icons(page) if says in i["text"]), None))
+
+    def pick(found, name):
+        button = next(b for b in found["buttons"] if b["text"].startswith(name))
+        return button["at"], button["text"].split("\n")[-1]
+
+    step("how new passwords are made")
+    browser.goto(popup, browser.base + "popup.html?tab=0")
+    shown = ui(popup, """await press("Settings"); await says("New pass phrases"); const box = (label) => [...document.querySelectorAll("label")].find((l) => l.innerText.startsWith(label)).querySelector("input, select");
+      const set = async (label, value) => { const el = box(label); el.value = value; document.querySelector(".toast")?.remove(); el.dispatchEvent(new Event("change", { bubbles: true })); await says("Saved"); };
+      const was = ["Characters", "Special", "Words", "Between"].map((l) => box(l).value);
+      await set("Characters", "24"); await set("Special", "a!! -"); await set("Words", "99"); await set("Between", " ");
+      return [was, ["Characters", "Special", "Words", "Between"].map((l) => box(l).value), ...[...document.querySelectorAll(".example")].map((e) => e.textContent)];""")
+    assert shown[:2] == [["20", "!#$%&*+-=?@^_", "5", "-"], ["24", "!-", "12", " "]], shown
+    assert len(shown[2]) == 24 and set(c for c in shown[2] if not c.isalnum()) <= {"!", "-"} and len(shown[3].split(" ")) == 12, shown
+    shot(popup, "16-recipe")
+    made = ui(popup, ask + """await press("‹ Back"); await press("Settings"); await says("New pass phrases"); await wait(() => [...document.querySelectorAll("input")].some((i) => i.value === "24"), "what was saved");
+      if ((await ask("state")).settings.lockAfter !== 15) throw new Error("the lock's time changed");
+      await ask("settings", { recipe: { length: 24, symbols: "!-", words: 4, separator: "." } });
+      await press("‹ Back"); await press("Add"); const box = await wait(() => document.querySelector("[name=password]"), "password");
+      const next = async (name) => { const was = box.value; await press(name); await wait(() => box.value !== was, "a new one"); return box.value; };
+      return [await next("Generate a password"), await next("Generate a pass phrase")];""")
+    assert len(made[0]) == 24 and len(made[1].split(".")) == 4, made
+
+    step("no new password where a login is saved, or the vault is locked")
+    page = visit(here + "/join")
+    time.sleep(1.5)
+    assert icons(page) == [], icons(page)
+    browser.close(page)
+    # Its login covers localhost and was added to 127.0.0.1, so put those aside.
+    ui(popup, ask + """for (const row of (await ask("list", { search: "" })).rows) { const item = await ask("get", { id: row.id });
+      await ask("save", { id: row.id, item: { ...item, notes: JSON.stringify(item.associations), associations: [] } }); }""")
+    page = visit(here + "/join")
+    one(page, 3)
+    ui(popup, "await press('Lock'); await button('Unlock')")
+    browser.run(page, "await new Promise((r) => setTimeout(r, 300))")  # brings it to the front
+    until("the icons to go", lambda: icons(page) == [])
+    shot(popup, "16-locked")
+    ui(popup, "type('password', args[0]); await press('Unlock'); await says('Settings')", PASSWORD)
+    browser.run(page, "await new Promise((r) => setTimeout(r, 300))")
+
+    step("offer one in a sign-up form, clear of the site's own button")
+    found = one(page, 3)
+    rects = browser.run(page, boxes)
+    for icon, rect in zip(found, [rects[1], rects[2], rects[4]]):
+        assert not icon["hidden"] and rect[1] < icon["at"][1] < rect[3] and rect[0] < icon["at"][0] < rect[2], (icon, rect)
+    assert found[0]["at"][0] + 11 <= rects[1][2] - 44 and found[1]["at"][0] > rects[2][2] - 20, (found, rects)
+    shot(page, "17-icon")
+    # The page can find the element, but not press it.
+    browser.run(page, "for (const d of document.querySelectorAll('div')) { if (d.shadowRoot) throw new Error('open'); d.click(); } await new Promise((r) => setTimeout(r, 400))")
+    assert not any(i["text"] for i in icons(page))
+    press(page, found[0]["at"])
+    offer = card(page, "Pass phrase")
+    shot(page, "18-offer")
+    word, text = pick(offer, "Password")[1], pick(offer, "Pass phrase")[1]
+    assert len(word) == 24 and len(text.split(".")) == 4, offer
+    press(page, pick(offer, "Make others")[0])
+    offer = until("others", lambda: next((i for i in icons(page) if i["text"] and text not in i["text"]), None))
+
+    step("type it in both boxes and save it, with a username typed later")
+    at, text = pick(offer, "Pass phrase")
+    press(page, at)
+    card(page, "Saved in Obscura")
+    shot(page, "19-saved")
+    assert browser.run(page, values) == {"email": "", "pw": text, "again": text, "pin": "", "current-password": ""}
+    lookup = ask + "const { rows } = await ask('list', { search: 'localhost' }); return await Promise.all(rows.map(({ id }) => ask('get', { id })));"
+    item = browser.run(popup, lookup)
+    assert len(item) == 1 and (item[0]["title"], item[0]["password"], item[0].get("username", "")) == ("localhost", text, ""), item
+    browser.click(page, "[name=email]")
+    type_keys(browser, page, "new@example.com")
+    browser.click(page, "[name=again]")
+    until("the username", lambda: browser.run(popup, lookup)[0].get("username") == "new@example.com")
+
+    step("change its mind, without making another")
+    until("the card to go", lambda: not any(i["text"] for i in icons(page)))
+    press(page, icons(page)[0]["at"])
+    at, word = pick(card(page, "Password"), "Password")
+    press(page, at)
+    until("the other", lambda: browser.run(page, values)["again"] == word)
+    item = browser.run(popup, lookup)
+    assert len(item) == 1 and (item[0]["password"], item[0]["username"]) == (word, "new@example.com") and item[0]["password_history"][0]["password"] == text, item
+    browser.close(page)
+    page = visit(here + "/join")
+    time.sleep(1.5)
+    assert icons(page) == [], "offered where there's now a login"
+
+    step("a page can't ask for more, even from the extension's side")
+    spy = """const ext = globalThis.browser ?? chrome;
+      const [{ result }] = await ext.scripting.executeScript({ target: { tabId: args[0] }, args: [args[1]], func: async (id) => {
+        const ext = globalThis.browser ?? chrome; const said = [];
+        for (const m of [{ offer: "use", password: "x".repeat(20) }, { offer: "use", password: "x".repeat(20), id }, { offer: "named", id }, { offer: "toString" }, { offer: "ask", command: "list" }])
+          said.push(await Promise.race([ext.runtime.sendMessage(m).then((v) => v ?? "nothing", () => "nothing"), new Promise((r) => setTimeout(r, 800, "nothing"))]));
+        return said; } });
+      return result;"""
+    other = browser.run(popup, ask + "return (await ask('list', { search: 'Imposter' })).rows[0].id")
+    told = browser.run(popup, spy, tab_of(page), other)
+    refused = {"error": "there's a login for this site already"}
+    assert told == [refused, refused, {"value": None}, "nothing", {"value": {"offer": False}}], told
+    browser.close(page)
+
+    step("no longer than the site takes, and in a dialog")
+    page = visit(elsewhere + "/short")
+    found = one(page)
+    press(page, found[0]["at"])
+    offer = card(page, "Password")
+    assert len(pick(offer, "Password")[1]) == 12 and "Pass phrase" not in offer["text"], offer
+    browser.run(page, "document.querySelector('dialog').showModal()")
+    until("the one in the dialog", lambda: len(icons(page)) == 2)
+    rect = browser.run(page, boxes)[1]
+    inner = until("it in place", lambda: next((i for i in icons(page) if rect[0] < i["at"][0] < rect[2] and rect[1] < i["at"][1] < rect[3]), None))
+    press(page, inner["at"])
+    at, text = pick(card(page, "Pass phrase"), "Pass phrase")
+    shot(page, "20-dialog")
+    press(page, at)
+    until("it typed", lambda: browser.run(page, values)["inside"] == text)
+    browser.close(page)
+
+    # As they were.
+    ui(popup, ask + """const gone = [];
+      for (const row of (await ask("list", { search: "" })).rows) { const item = await ask("get", { id: row.id });
+        if (["localhost", "127.0.0.1"].includes(item.title)) gone.push(row.id);
+        else await ask("save", { id: row.id, item: { ...item, associations: JSON.parse(item.notes), notes: "" } }); }
+      if (gone.length !== 2) throw new Error(`made ${gone.length}`);
+      await ask("delete", { ids: gone });""")
+
+
+def type_keys(browser, page, text):
+    """As a person would: a script's changes aren't trusted."""
+    if browser.name == "firefox":
+        element = browser.send("WebDriver:GetActiveElement")
+        browser.send("WebDriver:ElementSendKeys", {"id": next(iter(element.values())), "text": text})
+    else:
+        browser.send("Input.insertText", {"text": text}, browser._session(page))
 
 
 def new_keys(browser, ui, popup, server, kit, shot, step):

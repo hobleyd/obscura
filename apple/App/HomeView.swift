@@ -60,6 +60,7 @@ struct HomeView: View {
             case .settings: SettingsView()
             case .devices: DevicesView()
             case .importing: ImportView()
+            case .recipe: RecipeView()
             case .showKit: PasswordView(title: "Emergency kit", button: "Show it") {
                 let kit = try await model.keeper.kit(password: $0)
                 model.path[model.path.count - 1] = .kit(kit)

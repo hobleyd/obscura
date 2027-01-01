@@ -39,6 +39,7 @@ sealed interface Page {
     data object Organise : Page
     data object Settings : Page
     data object Devices : Page
+    data object Recipe : Page
     data object Import : Page
     data object AskKit : Page
     data object Remove : Page

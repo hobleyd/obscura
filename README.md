@@ -23,6 +23,7 @@ Everything is encrypted on your devices; the server only ever holds ciphertext.
 ## Layout
 
 - `crates/obscura-core`: everything clients must agree on. Builds for Linux, iOS, Android and WebAssembly.
+  `src/words.txt` is the EFF's [long word list](https://www.eff.org/dice), under [CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/).
 - `crates/obscura-import`: reads exports on the device, including password-protected ones.
 - `crates/obscura-client`: a signed-in device: its saved copy, unsent changes and syncing. `crates/obscura-wasm` offers it to browsers and `crates/obscura-ffi` to phones.
 - `extension`: the browser extensions.

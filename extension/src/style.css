@@ -57,6 +57,11 @@ label.check input { margin-top: 3px; accent-color: var(--accent); }
 .row > :first-child { flex: 1; min-width: 0; }
 .row select { width: auto; }
 
+.pair { display: flex; flex-wrap: wrap; gap: 0 10px; margin-bottom: 4px; }
+.pair label { flex: 1; min-width: 90px; }
+.pair label + label { flex: 2; }
+.example { padding: 8px 10px; border: 1px dashed var(--line); border-radius: 7px; overflow-wrap: anywhere; }
+
 .list { list-style: none; margin: 0 -8px; padding: 0; }
 .list li { display: flex; align-items: center; border-radius: 7px; }
 .list li:hover { background: var(--raised); }

@@ -146,6 +146,11 @@ class Firefox:
         element = self.send("WebDriver:FindElement", {"using": "css selector", "value": selector})
         self.send("WebDriver:ElementClick", {"id": next(iter(element.values()))})
 
+    def click_at(self, page, x, y):
+        self.send("WebDriver:SwitchToWindow", {"handle": page})
+        press = [{"type": "pointerMove", "x": round(x), "y": round(y), "origin": "viewport"}, {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}]
+        self.send("WebDriver:PerformActions", {"actions": [{"type": "pointer", "id": "mouse", "actions": press}]})
+
     def shot(self, page, path):
         self.send("WebDriver:SwitchToWindow", {"handle": page})
         pathlib.Path(path).write_bytes(base64.b64decode(self.send("WebDriver:TakeScreenshot", {"full": False})))
@@ -271,6 +276,9 @@ class Chrome:
 
     def click(self, page, selector):
         x, y = self.run(page, "const b = document.querySelector(args[0]).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]", selector)
+        self.click_at(page, x, y)
+
+    def click_at(self, page, x, y):
         for kind in ["mousePressed", "mouseReleased"]:
             self.send("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1}, self._session(page))
 

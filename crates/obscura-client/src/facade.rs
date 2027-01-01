@@ -16,6 +16,7 @@ use obscura_core::{
     Uuid,
     account::AccountRecord,
     api::Challenge,
+    generate::{self, Recipe},
     item::Item,
     matching::{Association, Scope, Target},
     secret::SecretString,
@@ -613,8 +614,17 @@ pub fn breach_query(password: &SecretString) -> Outcome<String> {
     Ok(obscura_core::strength::breach_query(password)?)
 }
 
-pub fn generate(length: usize, symbols: bool) -> String {
-    obscura_core::generate::password(length, symbols).expose().to_owned()
+/// How new passwords are made, as it can be followed. Empty for the usual way.
+pub fn recipe(text: &str) -> Outcome<String> {
+    let wanted = if text.is_empty() { Recipe::default() } else { from_json(text)? };
+    to_json(&wanted.tidy())
+}
+
+/// A pass phrase, or else a password.
+pub fn generate(recipe: &str, phrase: bool) -> Outcome<String> {
+    let recipe = if recipe.is_empty() { Recipe::default() } else { from_json(recipe)? };
+    let made = if phrase { generate::phrase(&recipe) } else { generate::password(&recipe) };
+    Ok(made.expose().to_owned())
 }
 
 /// Typed text to the form items hold, or an error to show.
@@ -712,6 +722,21 @@ mod tests {
         assert!(Obscura::unlock(&profile, &pw()).is_err());
         assert!(Obscura::unlock(&whole(&profile, &secret).unwrap(), &pw()).is_ok());
         assert!(Obscura::resume(&whole(&profile, &secret).unwrap(), &o.session()).is_ok());
+    }
+
+    #[test]
+    fn new_passwords_follow_the_recipe() {
+        let usual = recipe("").unwrap();
+        assert_eq!(usual, r##"{"length":20,"symbols":"!#$%&*+-=?@^_","words":5,"separator":"-"}"##);
+        assert_eq!(recipe(r#"{"length":30}"#).unwrap(), usual.replace("20", "30"));
+        for bad in ["x", r#"{"length":-1}"#, r#"{"separator":"ab"}"#] {
+            assert!(recipe(bad).is_err() && generate(bad, true).is_err(), "{bad}");
+        }
+        let mine = r#"{"length":10,"symbols":"","words":4,"separator":" "}"#;
+        let (word, phrase) = (generate(mine, false).unwrap(), generate(mine, true).unwrap());
+        assert!(word.len() == 10 && word.chars().all(|c| c.is_ascii_alphanumeric()));
+        assert_eq!(phrase.split(' ').count(), 4);
+        assert_eq!(generate("", false).unwrap().len(), 20);
     }
 
     #[test]

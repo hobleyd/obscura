@@ -124,6 +124,19 @@ Limits:
   resembles one already on the record, or when an app has the right name but a
   different signer.
 
+## New passwords
+
+Made by the core on every client, from the system's random numbers, each
+character or word drawn evenly and on its own.
+
+- **Passwords** have 8 to 128 characters, 20 unless changed: letters and digits
+  that don't look alike, and whichever special characters the person allows, with
+  at least one of each kind. One that lacks a kind is thrown away whole.
+- **Pass phrases** have 4 to 12 words, 5 unless changed, from the EFF's long list
+  less its four words with hyphens: 12.9 bits a word, so 64 for five. What goes
+  between them adds nothing.
+- **The settings** are each device's own, and aren't secret or encrypted.
+
 ## Passkeys
 
 ES256, with `none` attestation. Private keys sync inside the encrypted item, so
@@ -191,10 +204,22 @@ follows in each browser.
 
 - **Who is trusted.** Only the background script holds keys or talks to the
   server and Have I Been Pwned. It takes commands from the extension's own pages alone; a content
-  script can only pass on a passkey request. Nothing is `web_accessible`, the
+  script can only pass on a passkey request, or ask for a new password. Nothing is `web_accessible`, the
   content security policy allows no outside code, and no page parses HTML.
-- **No fill button inside web pages**, where a site could disguise or cover it.
+- **No button that fills logins inside web pages**, where a site could disguise or cover it.
   Filling starts from the toolbar or a shortcut.
+- **The icon in password boxes** only makes new passwords; it can't fill a saved
+  one. It shows while the vault is unlocked and has no password for the site, which
+  the browser names, in the page itself or frames of the same site. What's
+  offered is drawn where the page can't read it, and a page's own clicks on it do
+  nothing. Choosing one saves it first and then types it, so a password is never
+  on a site but not in the vault.
+  - A page can tell that the icon is there: that the person uses Obscura, that
+    it's unlocked and that it has no password for this site.
+  - A page that tricks someone into choosing one, or that has broken out into the
+    extension's side of its process, can add one login for its own site where there is
+    none, and change that one until the browser closes or the vault locks. It can't
+    read or change any other.
 - **What is filled.** Each frame gets a login, and the current one-time code if
   it asks for one, only if its own origin matches the item, so a site gets
   nothing by being embedded, or by embedding. Invisible boxes and those marked

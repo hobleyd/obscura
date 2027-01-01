@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 enum Page: Hashable {
     case item(String)
     case edit(String?)
-    case settings, devices, importing, showKit, remove, newPassword, renew, keysChanged(Bool)
+    case settings, devices, importing, recipe, showKit, remove, newPassword, renew, keysChanged(Bool)
     case kit(Kit)
     case newKit(Kit)
     case shutOut(Device)

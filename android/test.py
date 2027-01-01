@@ -329,6 +329,26 @@ def add(env):
     picture("home")
 
 
+@step("how new passwords are made")
+def recipe(env):
+    tap("Settings")
+    tap("How new passwords are made")
+    wait("example")
+    picture("recipe")
+    tap("Back")
+    tap("Back")
+    tap("Add")
+    tap("Generate a pass phrase")
+    made = wait("Password").text
+    assert re.fullmatch(r"[a-z]+(-[a-z]+){4}", made), made
+    tap("Generate a password")
+    made = wait("Password").text
+    assert re.fullmatch(r"[A-Za-z2-9!#$%&*+=?@^_-]{20}", made), made
+    picture("generated")
+    tap("Cancel")
+    tap("Discard")
+
+
 @step("lock when left, and unlock with a finger")
 def lock(env):
     shell("input keyevent HOME")
@@ -491,7 +511,7 @@ def release(env):
     assert "reach" in said, said
 
 
-STEPS = [create, add, lock, choose, passkey, switch, fill, seen, folders, change, release]
+STEPS = [create, add, recipe, lock, choose, passkey, switch, fill, seen, folders, change, release]
 
 
 def main():
