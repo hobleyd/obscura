@@ -138,6 +138,14 @@ impl Obscura {
         Ok(self.0.delete(ids)?)
     }
 
+    pub fn recipe(&self) -> Js<String> {
+        Ok(self.0.recipe()?)
+    }
+
+    pub fn set_recipe(&mut self, recipe: &str, now: f64) -> Js<()> {
+        Ok(self.0.set_recipe(recipe, now as u64)?)
+    }
+
     pub fn folders(&self) -> Js<String> {
         Ok(self.0.folders()?)
     }
@@ -248,11 +256,6 @@ pub fn check_id(id: &str) -> Js<String> {
 #[wasm_bindgen]
 pub fn breach_query(password: String) -> Js<String> {
     Ok(facade::breach_query(&SecretString::new(password))?)
-}
-
-#[wasm_bindgen]
-pub fn recipe(text: &str) -> Js<String> {
-    Ok(facade::recipe(text)?)
 }
 
 #[wasm_bindgen]

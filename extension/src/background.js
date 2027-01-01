@@ -2,8 +2,8 @@
 // or answers passkey requests. Pages and content scripts are not trusted with
 // anything they don't need; popup.js and prompt.js only draw what this says.
 
-import { commands, keep, lock, need, now, onVault, ready, run, settings, started, sync, tick, touch, troubled, vault } from "./core.js";
-import { generate, may_use, recipe, website } from "./wasm/obscura.js";
+import { commands, keep, lock, need, now, onVault, ready, run, started, sync, tick, touch, troubled, vault } from "./core.js";
+import { generate, may_use, website } from "./wasm/obscura.js";
 import { fillCode, fillLogin, survey } from "./fill.js";
 
 const ext = globalThis.browser ?? globalThis.chrome;
@@ -264,8 +264,7 @@ const offers = {
 
   /// `most` is the longest the page takes.
   async make(_, { most }) {
-    need();
-    const wanted = JSON.parse(recipe((await settings()).recipe));
+    const wanted = JSON.parse(need().recipe());
     if (Number.isInteger(most)) wanted.length = Math.min(wanted.length, Math.max(most, 0));
     const text = JSON.stringify(wanted);
     const phrase = generate(text, true);

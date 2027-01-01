@@ -298,7 +298,7 @@ def flow(browser, server, site):
     ui(popup, "type('password', args[0]); await press('Unlock'); await says(\"The server can't be reached\"); await line('Made offline');", PASSWORD)
     server.start()
     ui(popup, "await press('Try now'); await wait(() => !document.querySelector('.banner'), 'end to the warning')")
-    until("the offline item on the server", lambda: "4 items" in server.command("accounts"))
+    until("the offline item on the server", lambda: "5 items" in server.command("accounts"))  # one is the settings
     until("the padlock to go", lambda: browser.run(popup, title) == "Obscura")
 
     step("import from Bitwarden")
@@ -402,7 +402,9 @@ def flow(browser, server, site):
     ui(popup, """await press("I already use Obscura"); await button("Add this browser");
       type("server", args[0]); type("account", args[1]); type("secret", args[2]); type("password", args[3]);
       await press("Add this browser"); await line("Made offline"); await says("Shops 2");
-      await press("Settings"); await press("Devices signed in"); await says("(this one)"); await button("Shut out");""", *kit, PASSWORD)
+      if (document.body.innerText.includes("Obscura settings")) throw new Error("the settings are listed");
+      await press("Settings"); await wait(() => [...document.querySelectorAll("input")].some((i) => i.value === "24"), "the settings from before");
+      await press("Devices signed in"); await says("(this one)"); await button("Shut out");""", *kit, PASSWORD)
     shot(popup, "8-devices")
 
     new_keys(browser, ui, popup, server, kit, shot, step)
@@ -450,7 +452,7 @@ def new_passwords(browser, ui, popup, here, elsewhere, visit, tab_of, shot, step
     shot(popup, "16-recipe")
     made = ui(popup, ask + """await press("‹ Back"); await press("Settings"); await says("New pass phrases"); await wait(() => [...document.querySelectorAll("input")].some((i) => i.value === "24"), "what was saved");
       if ((await ask("state")).settings.lockAfter !== 15) throw new Error("the lock's time changed");
-      await ask("settings", { recipe: { length: 24, symbols: "!-", words: 4, separator: "." } });
+      await ask("recipe", { recipe: { length: 24, symbols: "!-", words: 4, separator: "." } });
       await press("‹ Back"); await press("Add"); const box = await wait(() => document.querySelector("[name=password]"), "password");
       const next = async (name) => { const was = box.value; await press(name); await wait(() => box.value !== was, "a new one"); return box.value; };
       return [await next("Generate a password"), await next("Generate a pass phrase")];""")
@@ -576,6 +578,10 @@ def new_keys(browser, ui, popup, server, kit, shot, step):
     other = browser.open(server.url + "/")
     ui(other, """await press("I already use Obscura"); await button("Sign in"); type("account", args[0]); type("secret", args[1]); type("password", args[2]);
       document.querySelector("[name=remember]").click(); await press("Sign in"); await line("Made offline");""", kit[1], kit[2], PASSWORD)
+    ui(other, """await press("Settings"); const length = await wait(() => [...document.querySelectorAll("input")].find((i) => i.value === "24"), "the other's settings");
+      length.value = "26"; length.dispatchEvent(new Event("change", { bubbles: true })); await says("Saved"); await press("‹ Back"); await line("Made offline");""")
+    until("the settings here too", lambda: browser.run(popup, """const ext = globalThis.browser ?? chrome; await ext.runtime.sendMessage({ command: "sync" });
+      return (await ext.runtime.sendMessage({ command: "state" })).value.settings.recipe.length === 26;"""))
     sync = "const ext = globalThis.browser ?? chrome; await ext.runtime.sendMessage({ command: 'sync' });"
     browser.run(popup, sync)
     again(popup)

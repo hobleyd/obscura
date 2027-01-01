@@ -212,6 +212,14 @@ impl Vault {
         Ok(self.lock().delete(ids)?)
     }
 
+    pub fn recipe(&self) -> Outcome<String> {
+        Ok(self.lock().recipe()?)
+    }
+
+    pub fn set_recipe(&self, recipe: &str, now: u64) -> Outcome<()> {
+        Ok(self.lock().set_recipe(recipe, now)?)
+    }
+
     pub fn folders(&self) -> Outcome<String> {
         Ok(self.lock().folders()?)
     }

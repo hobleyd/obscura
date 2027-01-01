@@ -17,6 +17,11 @@ pub mod vault;
 
 pub use uuid::Uuid;
 
+/// An id worked out from something, rather than random.
+pub fn custom_id(bytes: [u8; 16]) -> Uuid {
+    uuid::Builder::from_custom_bytes(bytes).into_uuid()
+}
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Error {
     /// Deliberately says nothing more: wrong key, tampering and the wrong

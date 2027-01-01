@@ -3,10 +3,10 @@
 // things. Pages only draw what this tells them.
 
 import { changed, disk, memory, prepare } from "./platform.js";
-import init, { Join, Obscura, breach_query, check_id, generate, origin, recipe, totp, website } from "./wasm/obscura.js";
+import init, { Join, Obscura, breach_query, check_id, generate, origin, totp, website } from "./wasm/obscura.js";
 
 const FULL_UNLOCK = 14 * 24 * 3600; // then the password again, whatever happens
-const DEFAULTS = { lockAfter: 15, recipe: "" }; // the core has the usual recipe
+const DEFAULTS = { lockAfter: 15 }; // this browser's own; the vault has the rest
 
 export let vault = null; // Obscura, while unlocked
 export let troubled = false; // what the toolbar's "!" says
@@ -43,10 +43,7 @@ export async function settings() {
   return { ...DEFAULTS, ...(await disk.get("settings")).settings };
 }
 
-async function chosen() {
-  const now = await settings();
-  return { ...now, recipe: JSON.parse(recipe(now.recipe)) };
-}
+const chosen = async () => ({ ...(await settings()), ...(vault && { recipe: JSON.parse(vault.recipe()) }) });
 
 async function expired() {
   const { session, times } = await memory.get(["session", "times"]);
@@ -429,7 +426,7 @@ export const commands = {
     sync();
   },
 
-  generate: async ({ phrase }) => generate((await settings()).recipe, Boolean(phrase)),
+  generate: async ({ phrase }) => generate(need().recipe(), Boolean(phrase)),
   website: ({ address, exact }) => JSON.parse(website(address, exact)),
   totp: ({ text }) => JSON.parse(totp(text)),
 
@@ -451,14 +448,18 @@ export const commands = {
 
   devices: async () => JSON.parse(await asMe("GET", "/devices")),
 
-  /// Changes those given, and says what all of them are now.
-  async settings({ lockAfter, recipe: wanted }) {
-    const next = await settings();
-    if (lockAfter !== undefined) next.lockAfter = Number(lockAfter);
-    if (![0, 1, 5, 15, 60, 240].includes(next.lockAfter)) throw new Error("unexpected data");
-    if (wanted) next.recipe = recipe(JSON.stringify(wanted));
-    await disk.set({ settings: next });
-    return chosen();
+  async settings({ lockAfter }) {
+    const value = Number(lockAfter);
+    if (![0, 1, 5, 15, 60, 240].includes(value)) throw new Error("unexpected data");
+    await disk.set({ settings: { lockAfter: value } });
+  },
+
+  /// How new passwords are made, on every device. Gives back what will be used.
+  async recipe({ recipe }) {
+    need().set_recipe(JSON.stringify(recipe), now());
+    await keep();
+    sync();
+    return JSON.parse(need().recipe());
   },
 };
 

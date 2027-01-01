@@ -17,11 +17,12 @@ use obscura_core::{
         CommitRequest, Device, Moved, NewVault, Register, ReplaceRecord, SignIn, VaultContents, VaultSummary,
     },
     b64,
-    item::Item,
+    generate::Recipe,
+    item::{Item, Settings},
     matching::{Match, Proposal, Target},
     secret::{Key, SecretString},
     strength,
-    vault::{Change, Checkpoint, Commit, Vault},
+    vault::{Change, Checkpoint, Commit, Vault, hash},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -330,6 +331,7 @@ impl Client {
 
         let mut conflicts = 0;
         let mut pending = Vec::new();
+        let settings = self.settings_id();
         for mut p in std::mem::take(&mut self.pending) {
             let now = at.manifest.items.get(&p.id).map_or(0, |e| e.revision);
             // Only sealed again, with the new key.
@@ -340,6 +342,13 @@ impl Client {
                 match (&mut p.item, items.get(&p.id)) {
                     // Already there: we sent it and never heard back.
                     (Some(mine), Some(theirs)) if mine == theirs => continue,
+                    // There can only be one of these: whichever was chosen last.
+                    (Some(mine), Some(theirs)) if p.id == settings => {
+                        if mine.modified <= theirs.modified {
+                            continue;
+                        }
+                        p.base = now;
+                    }
                     (Some(mine), Some(_)) => {
                         mine.title.push_str(" (conflicting copy)");
                         p.id = Uuid::new_v4();
@@ -460,7 +469,7 @@ impl Client {
         let (id, key) = (self.vault.id, Key::generate());
         let wrapped_key = account.wrap_vault_key(id, &key);
         let vault = Vault::new(id, key);
-        let items: BTreeMap<Uuid, Item> = self.all().map(|(id, item)| (id, item.clone())).collect();
+        let items: BTreeMap<Uuid, Item> = self.everything().map(|(id, item)| (id, item.clone())).collect();
         let changes: Vec<_> = items.iter().map(|(id, item)| Change::Put(*id, item)).collect();
         let commit = self.vault.move_to(&vault, base, &changes)?;
 
@@ -498,7 +507,7 @@ impl Client {
     pub fn rotated(&mut self) -> Result<()> {
         let mut next = *self.moving.take().ok_or(Error::Invalid("change of keys"))?;
         // What changed while the answer was on its way.
-        for (id, item) in self.all() {
+        for (id, item) in self.everything() {
             if next.items.get(&id) != Some(item) {
                 next.change(id, Some(item.clone()))?;
             }
@@ -574,7 +583,13 @@ impl Client {
         }
     }
 
+    /// All there is to show.
     pub fn all(&self) -> impl Iterator<Item = (Uuid, &Item)> {
+        let settings = self.settings_id();
+        self.everything().filter(move |(id, _)| *id != settings)
+    }
+
+    fn everything(&self) -> impl Iterator<Item = (Uuid, &Item)> {
         let synced = self.items.iter().filter(|(id, _)| !self.pending.iter().any(|p| p.id == **id));
         let unsent = self.pending.iter().filter_map(|p| Some((p.id, p.item.as_ref()?)));
         synced.map(|(id, item)| (*id, item)).chain(unsent)
@@ -597,6 +612,36 @@ impl Client {
         }
         // Made and deleted before the server ever heard of it.
         self.pending.retain(|p| p.item.is_some() || p.base != 0);
+    }
+
+    // ---- settings ----
+
+    /// The record that holds them. Every device works out the same id, so two
+    /// can't make one each.
+    fn settings_id(&self) -> Uuid {
+        let digest = hash(&[b"obscura settings".as_slice(), self.vault.id.as_bytes()].concat());
+        let (id, _) = digest.split_first_chunk().expect("32 bytes");
+        obscura_core::custom_id(*id)
+    }
+
+    /// How new passwords are made, on all the person's devices.
+    pub fn recipe(&self) -> Recipe {
+        let chosen = self.get(self.settings_id()).and_then(|i| i.settings.as_ref());
+        chosen.map(|s| s.recipe.clone()).unwrap_or_default().tidy()
+    }
+
+    pub fn set_recipe(&mut self, recipe: Recipe, now: u64) -> Result<()> {
+        let recipe = recipe.tidy();
+        if recipe == self.recipe() {
+            return Ok(());
+        }
+        let id = self.settings_id();
+        // An Obscura from before this lists it: so that it's clear what it is.
+        let new = || Item { title: "Obscura settings".into(), created: now, ..Item::default() };
+        let mut item = self.get(id).cloned().unwrap_or_else(new);
+        item.settings.get_or_insert_with(Settings::default).recipe = recipe;
+        item.modified = now;
+        self.change(id, Some(item))
     }
 
     // ---- folders ----
@@ -947,6 +992,45 @@ pub(crate) mod tests {
     fn reopen(c: Client) -> Client {
         let json = serde_json::to_string(c.profile()).unwrap();
         Client::unlock(serde_json::from_str(&json).unwrap(), &pw(GOOD)).unwrap()
+    }
+
+    #[test]
+    fn settings_are_the_same_everywhere_and_the_last_choice_wins() {
+        let (mut server, mut a, mut b) = two_devices();
+        let words = |words| Recipe { words, ..Recipe::default() };
+        a.set_recipe(Recipe::default(), 1).unwrap();
+        assert_eq!(a.unsent(), 0, "nothing chosen, nothing to send");
+        a.set_recipe(words(7), 10).unwrap();
+        assert_eq!(reopen(a).recipe(), words(7));
+
+        let (mut server2, mut a, mut b2) = two_devices();
+        a.set_recipe(words(7), 10).unwrap();
+        server2.sync(&mut a);
+        server2.sync(&mut b2);
+        assert_eq!((b2.recipe(), b2.all().count(), b2.list(None, "").len()), (words(7), 0, 0));
+        assert!(b2.hints().is_empty());
+
+        // Both at once: the later one, whichever gets there first.
+        for (at_a, at_b, left) in [(20, 30, 9), (50, 40, 8)] {
+            a.set_recipe(words(8), at_a).unwrap();
+            b2.set_recipe(words(9), at_b).unwrap();
+            server2.sync(&mut a);
+            assert_eq!(server2.sync(&mut b2).conflicts, 0);
+            server2.sync(&mut a);
+            assert_eq!((a.recipe(), b2.recipe()), (words(left), words(left)));
+            assert_eq!((a.unsent(), b2.unsent(), a.everything().count()), (0, 0, 1));
+        }
+
+        // Each for the first time, before hearing of the other.
+        b.set_recipe(words(4), 5).unwrap();
+        server.sync(&mut b);
+        assert_eq!(b.recipe(), words(4));
+
+        // And through a change of keys.
+        let plan = a.plan(&pw(GOOD), &pw(OTHER), &strength::no_breaches(), false).unwrap();
+        a.rotate(&plan, &[0; 32]).unwrap();
+        a.rotated().unwrap();
+        assert_eq!((a.recipe(), a.all().count(), a.unsent()), (words(8), 0, 0));
     }
 
     fn two_devices() -> (Server, Client, Client) {

@@ -221,10 +221,13 @@ final class ObscuraUITests: XCTestCase {
         tap(app.navigationBars.buttons.firstMatch)
         tap(app.buttons["Add"])
         let box = app.textFields["Password"]
+        let made = { (box.value as? String) ?? "" }
         tap(app.buttons["Generate a pass phrase"])
-        XCTAssertEqual((box.value as? String)?.split(separator: "-").count, 6, "\(box.value ?? "")")
+        expectation(for: NSPredicate { _, _ in made().split(separator: "-").count == 6 }, evaluatedWith: nil)
+        waitForExpectations(timeout: 10)
         tap(app.buttons["Generate a password"])
-        XCTAssertEqual((box.value as? String)?.count, 20, "\(box.value ?? "")")
+        expectation(for: NSPredicate { _, _ in made().count == 20 }, evaluatedWith: nil)
+        waitForExpectations(timeout: 10)
         picture("3 generated")
         tap(app.buttons["Cancel"])
         tap(app.buttons["Discard changes"])

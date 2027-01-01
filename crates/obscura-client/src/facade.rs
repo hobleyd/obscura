@@ -290,6 +290,15 @@ impl Obscura {
         Ok(self.client.delete_all(&ids)?)
     }
 
+    /// How new passwords are made, on every device: as `recipe` gives it.
+    pub fn recipe(&self) -> Outcome<String> {
+        to_json(&self.client.recipe())
+    }
+
+    pub fn set_recipe(&mut self, recipe: &str, now: u64) -> Outcome<()> {
+        Ok(self.client.set_recipe(from_json(recipe)?, now)?)
+    }
+
     /// Folders in use, by name, then some to start with, whose `count` is 0.
     pub fn folders(&self) -> Outcome<String> {
         let mut folders = self.client.folders();
@@ -614,7 +623,7 @@ pub fn breach_query(password: &SecretString) -> Outcome<String> {
     Ok(obscura_core::strength::breach_query(password)?)
 }
 
-/// How new passwords are made, as it can be followed. Empty for the usual way.
+/// The nearest recipe for new passwords that can be followed. Empty for the usual one.
 pub fn recipe(text: &str) -> Outcome<String> {
     let wanted = if text.is_empty() { Recipe::default() } else { from_json(text)? };
     to_json(&wanted.tidy())

@@ -339,11 +339,9 @@ def recipe(env):
     tap("Back")
     tap("Add")
     tap("Generate a pass phrase")
-    made = wait("Password").text
-    assert re.fullmatch(r"[a-z]+(-[a-z]+){4}", made), made
+    wait(re.compile(r"[a-z]{3,9}(-[a-z]{3,9}){4}"))
     tap("Generate a password")
-    made = wait("Password").text
-    assert re.fullmatch(r"[A-Za-z2-9!#$%&*+=?@^_-]{20}", made), made
+    wait(re.compile(r"(?=.*[A-Z])[A-Za-z2-9!#$%&*+=?@^_-]{20}"))
     picture("generated")
     tap("Cancel")
     tap("Discard")

@@ -56,22 +56,22 @@ struct SettingsView: View {
 
 /// How new passwords and pass phrases are made. The core fills in what's missing.
 struct Recipe: Codable, Equatable {
-    static let key = "recipe"
-
     var length: Int
     var symbols: String
     var words: Int
     var separator: String
 
-    /// The nearest to `text` that can be followed; empty for the usual one.
+    /// The nearest to `text` that can be followed.
     init(_ text: String) throws { self = try JSONDecoder().decode(Self.self, from: Data(recipe(text: text).utf8)) }
 
     var text: String { get throws { String(decoding: try JSONEncoder().encode(self), as: UTF8.self) } }
 }
 
 struct RecipeView: View {
-    @AppStorage(Recipe.key) private var kept = ""
+    @Environment(Model.self) private var model
     @State private var now: Recipe?
+    /// The last of the changes, which are saved one after another.
+    @State private var saving: Task<Void, Never>?
     @State private var examples = ["", ""]
     @State private var problem: String?
 
@@ -90,7 +90,7 @@ struct RecipeView: View {
                     ExactField(name: "Special characters", text: recipe.symbols, prompt: "None").monospaced()
                     Text(examples[0]).monospaced().accessibilityIdentifier("example")
                 } header: {
-                    Text("Passwords")
+                    Text("Passwords, on all your devices")
                 } footer: {
                     Text("Take out any special characters that a site refuses, or all of them for letters and digits only.")
                 }
@@ -105,16 +105,28 @@ struct RecipeView: View {
         }
         .navigationTitle("New passwords")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { if now == nil { attempt { try use(Recipe(kept)) } } }
+        .task {
+            guard now == nil else { return }
+            do { try use(Recipe(await model.keeper.recipe())) } catch { problem = Problem.words(for: error) }
+        }
+        // Sent once they're done.
+        .onDisappear {
+            guard let saving else { return }
+            Task { await saving.value; await model.changed() }
+        }
     }
 
     /// What's shown is what's kept: the core drops what it can't use.
     private func set(_ new: Recipe) {
-        attempt {
+        do {
             let tidy = try Recipe(new.text)
-            kept = try tidy.text
             try use(tidy)
-        }
+            let text = try tidy.text
+            saving = Task { [before = saving] in
+                await before?.value
+                do { try await model.keeper.setRecipe(text) } catch { problem = Problem.words(for: error) }
+            }
+        } catch { problem = Problem.words(for: error) }
     }
 
     private func use(_ recipe: Recipe) throws {
@@ -122,10 +134,6 @@ struct RecipeView: View {
         examples = [try generate(recipe: text, phrase: false), try generate(recipe: text, phrase: true)]
         now = recipe
         problem = nil
-    }
-
-    private func attempt(_ work: () throws -> Void) {
-        do { try work() } catch { problem = Problem.words(for: error) }
     }
 }
 

@@ -135,7 +135,10 @@ character or word drawn evenly and on its own.
 - **Pass phrases** have 4 to 12 words, 5 unless changed, from the EFF's long list
   less its four words with hyphens: 12.9 bits a word, so 64 for five. What goes
   between them adds nothing.
-- **The settings** are each device's own, and aren't secret or encrypted.
+- **The settings** are for all the person's devices. They're a record in the vault,
+  encrypted like any item, whose id every device works out from the vault's. No
+  list shows it. If two devices change it at once, the later choice is kept, by
+  their clocks. The server can tell which record it is, but not what it says.
 
 ## Passkeys
 

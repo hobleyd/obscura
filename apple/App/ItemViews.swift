@@ -196,7 +196,6 @@ struct EditView: View {
     @State private var problem: String?
     @State private var changed = false
     @State private var leaving = false
-    @AppStorage(Recipe.key) private var recipe = ""
 
     /// A stray swipe back mustn't lose a new password.
     private var unsaved: Bool { changed || !address.isEmpty || !secret.isEmpty }
@@ -271,10 +270,12 @@ struct EditView: View {
     }
 
     private func make(phrase: Bool) {
-        do {
-            item?.password = try generate(recipe: recipe, phrase: phrase)
-            changed = true
-        } catch { problem = Problem.words(for: error) }
+        Task {
+            do {
+                item?.password = try generate(recipe: await model.keeper.recipe(), phrase: phrase)
+                changed = true
+            } catch { problem = Problem.words(for: error) }
+        }
     }
 
     private func save() async throws {

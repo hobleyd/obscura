@@ -41,6 +41,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -681,8 +682,8 @@ private fun EditScreen(model: Model, id: String?, back: () -> Unit) {
         // Shown, as a password being changed should be; its keyboard learns nothing.
         Field("Password", it.password, { new -> set { password = new } }, kind = KeyboardType.Password, mono = true)
         FlowRow {
-            TextButton({ set { password = generate(model.keeper.recipe, false) } }) { Text("Generate a password") }
-            TextButton({ set { password = generate(model.keeper.recipe, true) } }) { Text("Generate a pass phrase") }
+            TextButton({ doing.run { val made = generate(model.keeper.recipe(), false); set { password = made } } }) { Text("Generate a password") }
+            TextButton({ doing.run { val made = generate(model.keeper.recipe(), true); set { password = made } } }) { Text("Generate a pass phrase") }
         }
 
         FolderField(model, it.folder) { new -> set { folder = new } }
@@ -777,14 +778,23 @@ private val SEPARATORS = listOf("-" to "Hyphen", " " to "Space", "." to "Full st
 /** How new passwords and pass phrases are made, with one of each to look at. */
 @Composable
 private fun RecipeScreen(model: Model, back: () -> Unit) {
-    var now by remember { mutableStateOf(JSONObject(recipe(model.keeper.recipe))) }
+    var found by remember { mutableStateOf<JSONObject?>(null) }
+    val doing = doing()
+    LaunchedEffect(Unit) { doing.run { found = JSONObject(model.keeper.recipe()) } }
+    var changed by remember { mutableStateOf(false) }
+    // Sent once they're done.
+    DisposableEffect(Unit) { onDispose { if (changed) model.scope.launch { model.changed() } } }
     // What's shown is what's kept: the core drops what it can't use.
     fun set(name: String, value: Any) {
-        val next = recipe(JSONObject(now.toString()).put(name, value).toString())
-        model.keeper.recipe = next
-        now = JSONObject(next)
+        val next = recipe(JSONObject(found.toString()).put(name, value).toString())
+        found = JSONObject(next)
+        changed = true
+        model.scope.launch { try { model.keeper.setRecipe(next) } catch (e: Exception) { doing.problem = Problem.words(e) } }
     }
     Screen("New passwords", back) {
+        Wrong(doing.problem)
+        val now = found ?: return@Screen
+        Note("These are for all your devices.")
         Heading("Passwords")
         Count("Characters", now.getInt("length"), 8..64) { set("length", it) }
         Field("Special characters to use", now.getString("symbols"), { set("symbols", it) }, kind = KeyboardType.Password, mono = true)

@@ -365,6 +365,13 @@ actor Keeper {
         try change { vault, _ in try vault.save(id: id, item: item.json.encoded(), now: now) }
     }
 
+    /// How new passwords are made, on every device.
+    func recipe() throws -> String { try read { try $0.recipe() } }
+
+    func setRecipe(_ recipe: String) throws {
+        try change { vault, _ in try vault.setRecipe(recipe: recipe, now: now) }
+    }
+
     func folders() throws -> [Folder] { try read { try decode($0.folders()) } }
 
     /// An empty `folder` takes them out of theirs.

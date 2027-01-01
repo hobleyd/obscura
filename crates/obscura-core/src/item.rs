@@ -1,6 +1,6 @@
 //! What a vault holds, once decrypted.
 
-use crate::{matching::Association, passkey::Passkey, secret::SecretString, totp::Totp};
+use crate::{generate::Recipe, matching::Association, passkey::Passkey, secret::SecretString, totp::Totp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -29,12 +29,25 @@ pub struct Item {
     pub fields: Vec<Field>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub password_history: Vec<OldPassword>,
+    /// Only in the one record that holds them, which no list shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<Settings>,
     /// Unix seconds.
     #[serde(default)]
     pub created: u64,
     #[serde(default)]
     pub modified: u64,
     /// Fields from a newer Obscura, kept so an older client doesn't drop them.
+    #[serde(flatten)]
+    pub unknown: Map<String, Value>,
+}
+
+/// What the person chose for all their devices.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Settings {
+    #[serde(default)]
+    pub recipe: Recipe,
+    /// From a newer Obscura, as in `Item`.
     #[serde(flatten)]
     pub unknown: Map<String, Value>,
 }

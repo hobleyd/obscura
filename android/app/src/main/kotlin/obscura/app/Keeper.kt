@@ -3,7 +3,6 @@ package obscura.app
 import android.app.Activity
 import android.content.Context
 import android.util.AtomicFile
-import androidx.core.content.edit
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -53,12 +52,6 @@ class Keeper(context: Context) {
     @Volatile private var planned: Planned? = null
 
     val isSetUp get() = file.baseFile.exists()
-
-    private val settings = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-    /** How new passwords are made. Empty for the usual way. */
-    var recipe: String
-        get() = settings.getString("recipe", "")!!
-        set(new) = settings.edit { putString("recipe", new) }
 
     private suspend fun <T> work(body: () -> T): T = withContext(Dispatchers.Default) { turn.withLock { body() } }
 
@@ -267,7 +260,6 @@ class Keeper(context: Context) {
             hold(null)
             file.delete()
             keys.forgetEverything()
-            settings.edit { clear() }
         }
     }
 
@@ -283,6 +275,9 @@ class Keeper(context: Context) {
     private suspend fun suggest() = read { keys.hints = it.hints() }
 
     suspend fun save(id: String?, item: Item) = edit { it.save(id, item.json.toString(), now()) }
+    /** How new passwords are made, on every device. */
+    suspend fun recipe() = read { it.recipe() }
+    suspend fun setRecipe(recipe: String) = change { it.setRecipe(recipe, now()) }
     suspend fun folders() = read { JSONArray(it.folders()).each { f -> f.getString("name") } }
     /** An empty [folder] takes them out of theirs. */
     suspend fun file(ids: Collection<String>, folder: String) = edit { it.file(JSONArray(ids).toString(), folder, now()) }

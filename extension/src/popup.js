@@ -633,7 +633,7 @@ function recipeFields() {
   const words = number(4, 12);
   const separator = h("select", Object.entries(SEPARATORS).map(([value, name]) => h("option", { value }, name)));
   const examples = [h("p.mono.example"), h("p.mono.example")];
-  const draw = async ({ recipe }) => {
+  const draw = async (recipe) => {
     length.value = recipe.length;
     symbols.value = recipe.symbols;
     words.value = recipe.words;
@@ -642,7 +642,7 @@ function recipeFields() {
   };
   const box = h(
     "div",
-    h("h2", "New passwords"),
+    h("h2", "New passwords, on all your devices"),
     h("div.pair", h("label", "Characters", length), h("label", "Special characters to use", symbols)),
     h("p.quiet.small", "Take out any that a site refuses, or all of them for letters and digits only."),
     examples[0],
@@ -653,10 +653,10 @@ function recipeFields() {
   box.onchange = async () => {
     const recipe = { length: Math.max(0, Math.round(Number(length.value))), symbols: symbols.value, words: Math.max(0, Math.round(Number(words.value))), separator: separator.value };
     // What it says is used: out of range becomes the nearest that isn't.
-    await draw(await send("settings", { recipe }));
+    await draw(await send("recipe", { recipe }));
     toast("Saved");
   };
-  draw(state.settings);
+  draw(state.settings.recipe);
   return box;
 }
 
