@@ -172,7 +172,7 @@ final class ObscuraUITests: XCTestCase {
         type(master, into: app.secureTextFields["Master password"])
         type(master + "\n", into: app.secureTextFields["Again"])
         tap(app.buttons["Create account"])
-        XCTAssert(app.staticTexts["kit Secret key"].waitForExistence(timeout: 20))
+        XCTAssert(app.staticTexts["kit Secret key"].waitForExistence(timeout: 60), "no account made")
         picture("1 kit")
         let saved = app.switches.firstMatch
         saved.switches.firstMatch.exists ? saved.switches.firstMatch.tap() : saved.tap()

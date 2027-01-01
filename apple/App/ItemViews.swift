@@ -4,6 +4,7 @@ struct ItemView: View {
     @Environment(Model.self) private var model
     var id: String
     @State private var item: Item?
+    @State private var codes: [Code] = []
     @State private var problem: String?
 
     var body: some View {
@@ -24,13 +25,24 @@ struct ItemView: View {
             guard model.unlocked else { return }
             do { item = try await model.keeper.item(id) } catch { problem = Problem.words(for: error) }
         }
+        .task(id: item?.totp.isEmpty) {
+            guard item?.totp.isEmpty == false else { return codes = [] }
+            while !Task.isCancelled {
+                codes = (try? await model.keeper.codes(id)) ?? []
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
     }
 
     @ViewBuilder private func contents(_ item: Item) -> some View {
         Section {
             if !item.username.isEmpty { ValueRow(name: "Username", value: item.username) }
             if !item.password.isEmpty { ValueRow(name: "Password", value: item.password, secret: true) }
-            if !item.totp.isEmpty { CodesView(id: id) }
+            // Rows of the list itself: inside a view that redraws them, such as a
+            // TimelineView, the list doesn't see their backgrounds.
+            ForEach(Array(codes.enumerated()), id: \.offset) { _, code in
+                CodeRow(code: code).listRowBackground(TimeLeft(left: code.left, period: code.period))
+            }
             if !item.folder.isEmpty { LabeledContent("Folder", value: item.folder) }
         }
         if !item.places.isEmpty {
@@ -104,35 +116,19 @@ struct ValueRow: View {
     }
 }
 
-struct CodesView: View {
-    @Environment(Model.self) private var model
-    var id: String
+struct CodeRow: View {
+    var code: Code
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { time in Codes(id: id, at: time.date, keeper: model.keeper) }
-    }
-
-    private struct Codes: View {
-        var id: String
-        var at: Date
-        var keeper: Keeper
-        @State private var codes: [Code] = []
-
-        var body: some View {
-            ForEach(codes, id: \.self) { code in
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("One-time code").font(.subheadline).foregroundStyle(.secondary)
-                        Text(code.spaced).font(.title2.monospacedDigit().weight(.semibold)).accessibilityIdentifier("code")
-                    }
-                    Spacer()
-                    Text("\(code.left) s").monospacedDigit().foregroundStyle(.secondary)
-                    Button("Copy code", systemImage: "doc.on.doc") { copy(code.code) }
-                        .labelStyle(.iconOnly).buttonStyle(.borderless)
-                }
-                .listRowBackground(TimeLeft(left: code.left, period: code.period))
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("One-time code").font(.subheadline).foregroundStyle(.secondary)
+                Text(code.spaced).font(.title2.monospacedDigit().weight(.semibold)).accessibilityIdentifier("code")
             }
-            .task(id: at) { if let new = try? await keeper.codes(id) { codes = new } }
+            Spacer()
+            Text("\(code.left) s").monospacedDigit().foregroundStyle(.secondary)
+            Button("Copy code", systemImage: "doc.on.doc") { copy(code.code) }
+                .labelStyle(.iconOnly).buttonStyle(.borderless)
         }
     }
 }
