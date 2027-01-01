@@ -3,7 +3,7 @@ name: ios
 on:
   push:
     branches: [main]
-    paths: ["apple/**", "crates/**", "Cargo.*", "scripts/*ios*", "scripts/*swift*", ".github/workflows/ios.yml"]
+    paths: ["apple/**", "!apple/Mac/**", "!apple/MacUITests/**", "!apple/Safari/**", "crates/**", "Cargo.*", "scripts/*ios*", "scripts/*swift*", ".github/workflows/ios.yml"]
 
 concurrency:
   group: ios

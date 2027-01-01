@@ -41,7 +41,15 @@ struct ItemView: View {
             // Rows of the list itself: inside a view that redraws them, such as a
             // TimelineView, the list doesn't see their backgrounds.
             ForEach(Array(codes.enumerated()), id: \.offset) { _, code in
+                #if os(macOS)
+                // Its forms have no such thing as a row's background.
+                CodeRow(code: code)
+                    .padding(6)
+                    .background(TimeLeft(left: code.left, period: code.period).clipShape(.rect(cornerRadius: 6)))
+                    .padding(-6)
+                #else
                 CodeRow(code: code).listRowBackground(TimeLeft(left: code.left, period: code.period))
+                #endif
             }
             if !item.folder.isEmpty { LabeledContent("Folder", value: item.folder) }
         }

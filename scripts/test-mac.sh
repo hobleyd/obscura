@@ -24,6 +24,6 @@ TEST_RUNNER_SERVER=$OBSCURA_ORIGIN TEST_RUNNER_INVITE=$(target/debug/obscura-ser
   -IDEBuildingContinueBuildingAfterErrors=YES CODE_SIGN_IDENTITY=- OBSCURA_TEST=OBSCURA_TEST OBSCURA_SUFFIX=-Test || STATUS=$?
 if [ -d "$OUT/result.xcresult" ]; then
   xcrun xcresulttool export attachments --path "$OUT/result.xcresult" --output-path "$OUT/pictures" > /dev/null || true
-  xcrun xcresulttool get test-results tests --path "$OUT/result.xcresult" | grep -E '"name" : ".*(failed|XCT|error|Failed)' || true
+  xcrun xcresulttool get test-results tests --path "$OUT/result.xcresult" | grep -B1 '"nodeType" : "Failure Message"' | grep '"name"' || true
 fi
 exit $STATUS

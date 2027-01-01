@@ -48,7 +48,7 @@ final class ObscuraMacUITests: XCTestCase {
     /// The items on the left.
     private var sidebar: XCUIElement { app.outlines.firstMatch }
 
-    private func button(_ name: String) -> XCUIElement { app.buttons[name].firstMatch }
+    private func button(_ name: String) -> XCUIElement { app.windows.firstMatch.buttons[name].firstMatch } // not the Touch Bar's
 
     func testEverything() {
         app.launch()
