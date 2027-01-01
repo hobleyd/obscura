@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="28" fill="#1f5c52"/>
+  <circle cx="64" cy="64" r="40" fill="#f3efe4"/>
+  <path d="M64 42a13 13 0 0 1 7 24l5 22H52l5-22a13 13 0 0 1 7-24z" fill="#123a34"/>
+  <!-- The toolbar's, while locked: big enough to tell at 16 pixels. -->
+  <path d="M74 84V68a18 18 0 0 1 36 0v16" fill="none" stroke="#ffffff" stroke-width="26"/>
+  <rect x="50" y="74" width="78" height="54" rx="10" fill="#ffffff"/>
+  <path d="M74 84V68a18 18 0 0 1 36 0v16" fill="none" stroke="#b45309" stroke-width="12"/>
+  <rect x="58" y="82" width="68" height="44" rx="7" fill="#b45309"/>
+</svg>

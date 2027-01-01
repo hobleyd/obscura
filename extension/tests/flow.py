@@ -274,15 +274,25 @@ def flow(browser, server, site):
     browser.unload_background()
     browser.goto(popup, browser.run(popup, "return location.href"))
     ui(popup, "await line('Made offline'); await press('Lock'); await button('Unlock')")
+    title = "const ext = globalThis.browser ?? chrome; return await ext.action.getTitle({});"
+    until("the padlock", lambda: browser.run(popup, title) == "Obscura: locked")
     shot(popup, "7-locked")
     disk = browser.run(popup, "const ext = globalThis.browser ?? chrome; return JSON.stringify([await ext.storage.local.get(), await ext.storage.session.get()])")
     for secret in ["hunter2", "Made offline", "Test site", "example.com", SEED, PASSWORD]:
         assert secret not in disk, secret
-    ui(popup, "type('password', 'wrong password'); await press('Unlock'); await says('Wrong password')")
+    eye = """type("password", "wrong password"); const box = document.querySelector("[name=password]"); const seen = [box.type];
+      for (const name of ["Show password", "Hide password"]) { document.querySelector(`[aria-label="${name}"]`).click(); seen.push(box.type, box.value); }
+      return [...seen, document.activeElement === box];"""
+    assert ui(popup, eye) == ["password", "text", "wrong password", "password", "wrong password", True]
+    if shots:
+        ui(popup, "document.querySelector('.eye').click()")
+        shot(popup, "7-shown")
+    ui(popup, "await press('Unlock'); await says('Wrong password')")
     ui(popup, "type('password', args[0]); await press('Unlock'); await says(\"The server can't be reached\"); await line('Made offline');", PASSWORD)
     server.start()
     ui(popup, "await press('Try now'); await wait(() => !document.querySelector('.banner'), 'end to the warning')")
     until("the offline item on the server", lambda: "4 items" in server.command("accounts"))
+    until("the padlock to go", lambda: browser.run(popup, title) == "Obscura")
 
     step("import from Bitwarden")
     export = {"encrypted": False, "items": [{"type": 1, "name": "Imported", "login": {"username": "u", "password": "p", "uris": [{"uri": "https://example.org"}]}}]}

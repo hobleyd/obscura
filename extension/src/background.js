@@ -96,6 +96,18 @@ ext.tabs.onUpdated.addListener((_, change, tab) => {
 onVault(badgeShown);
 started.then(badgeShown);
 
+// A padlock while locked. The manifest starts with it, since a browser can open
+// without running this.
+async function padlock() {
+  const { profile } = await ext.storage.local.get("profile");
+  const locked = Boolean(profile && !vault);
+  const name = locked ? "locked-" : "";
+  await ext.action.setIcon({ path: { 16: `/icons/${name}16.png`, 32: `/icons/${name}32.png` } });
+  if (locked) await ext.action.setBadgeText({ text: "" }); // a sync's "!" would cover it
+  if (locked || !troubled) await ext.action.setTitle({ title: locked ? "Obscura: locked" : "Obscura" });
+}
+onVault(padlock);
+
 // ---- passkeys ----
 
 // A page asked navigator.credentials for something (page.js, through relay.js).

@@ -75,7 +75,42 @@ export function form(fields, text, run, ...after) {
   );
 }
 
-export const field = (label, props) => h("label", label, h("input", { autocomplete: "off", spellcheck: false, ...props }));
+export function field(label, props) {
+  const input = h("input", { autocomplete: "off", spellcheck: false, ...props });
+  if (props.type !== "password") return h("label", label, input);
+  input.ariaLabel = label; // or the eye's name would be part of it
+  return h("label", label, h("span.secret", input, eye(input)));
+}
+
+/// Shows what's typed in a password box, until pressed again.
+function eye(input) {
+  const draw = (...shapes) => {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    for (const d of shapes) {
+      const path = document.createElementNS(svg.namespaceURI, "path");
+      path.setAttribute("d", d);
+      svg.append(path);
+    }
+    return svg;
+  };
+  const open = ["M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z", "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"];
+  const button = h("button.plain.eye", { type: "button" });
+  const set = (shown) => {
+    input.type = shown ? "text" : "password";
+    button.title = button.ariaLabel = shown ? "Hide password" : "Show password";
+    button.replaceChildren(draw(...open, ...(shown ? ["M4 4l16 16"] : [])));
+  };
+  button.onclick = () => {
+    const { selectionStart, selectionEnd } = input;
+    set(input.type === "password");
+    input.focus();
+    input.setSelectionRange(selectionStart, selectionEnd);
+  };
+  set(false);
+  return button;
+}
 
 export const password = (label = "Master password", name = "password") =>
   field(label, { type: "password", name, required: true, autofocus: true });

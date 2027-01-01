@@ -67,6 +67,7 @@ export async function lock() {
   vault?.free();
   vault = null;
   importing = false;
+  troubled = false; // until the next sync says
   await memory.remove(["session", "times", "plan"]);
   tell();
 }
@@ -229,7 +230,7 @@ async function showStatus() {
   const { status } = await memory.get("status");
   const trouble = status && (!status.online || (status.problem && status.problem !== "conflict"));
   troubled = Boolean(vault && (trouble || newcomers().length));
-  changed(troubled);
+  await changed(troubled);
   tell();
 }
 
