@@ -47,6 +47,9 @@ final class ObscuraUITests: XCTestCase {
     }
 
     private func type(_ text: String, into element: XCUIElement, line: UInt = #line) {
+        // As a person would, if the keyboard is over it.
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists, element.exists, element.frame.maxY > keyboard.frame.minY - 50 { app.swipeUp() }
         tap(element, line: line)
         element.typeText(text)
     }
