@@ -510,14 +510,26 @@ async function item(id) {
   const tick = async () => {
     const list = await send("codes", { id });
     codes.replaceChildren(
-      ...list.flatMap(({ code, left }) => [
+      ...list.flatMap(({ code, left, period }) => [
         h("dt", `One-time code, changes in ${left} s`),
-        h("dd", h("span.code", code), action("button.plain", "Copy", () => copy(code, "Code"))),
+        timeLeft(h("dd", h("span.code", code), action("button.plain", "Copy", () => copy(code, "Code"))), left, period),
       ]),
     );
   };
   await tick();
   timer = setInterval(() => tick().catch(unlock), 1000);
+}
+
+/// Behind a code: full when it's new, its left edge moving right each second
+/// until it's gone. Green for the first half, amber until the last sixth
+/// (15 and 25 seconds of 30), then red.
+function timeLeft(el, left, period) {
+  period = Math.max(period || 30, 1);
+  const used = (period - left) / period;
+  el.classList.add("time-left", used < 0.5 ? "fresh" : used < 5 / 6 ? "aging" : "ending");
+  // Through the CSSOM: the pages' policy refuses style attributes.
+  el.style.setProperty("--left", String(left / period));
+  return el;
 }
 
 async function add() {

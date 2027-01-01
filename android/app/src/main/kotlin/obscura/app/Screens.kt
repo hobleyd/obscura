@@ -47,6 +47,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -604,7 +610,7 @@ private fun Codes(model: Model, id: String) {
         }
     }
     codes.forEach { code ->
-        Between {
+        Between(Modifier.timeLeft(code.left, code.period)) {
             Column(Modifier.weight(1f)) {
                 Note("One-time code")
                 Text(code.spaced, Modifier.testTag("code"), style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Monospace)
@@ -613,6 +619,25 @@ private fun Codes(model: Model, id: String) {
             Copy(model, code.code)
         }
     }
+}
+
+/** Behind a code: full when it's new, its left edge moving right each second
+ *  until it's gone. Green for the first half, amber until the last sixth (15
+ *  and 25 seconds of 30), then red. */
+private fun Modifier.timeLeft(left: Int, period: Int): Modifier {
+    val whole = period.coerceAtLeast(1)
+    val used = (whole - left).toFloat() / whole
+    val colour = when {
+        used < 0.5f -> Color(0xFF22A35A)
+        used < 5f / 6 -> Color(0xFFFFBF00)
+        else -> Color(0xFFE0352B)
+    }
+    return clip(RoundedCornerShape(8.dp)).drawBehind {
+        val width = size.width * left / whole
+        val from = size.width - width
+        val tint = Brush.horizontalGradient(listOf(colour.copy(alpha = 0.45f), colour.copy(alpha = 0.15f)), startX = from, endX = size.width)
+        drawRect(tint, topLeft = Offset(from, 0f), size = Size(width, size.height))
+    }.padding(start = 8.dp, top = 4.dp, bottom = 4.dp)
 }
 
 @Composable

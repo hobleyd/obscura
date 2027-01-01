@@ -98,8 +98,8 @@ data class Row(
         }
 }
 
-data class Code(val code: String, val left: Int, val issuer: String) {
-    constructor(j: JSONObject) : this(j.getString("code"), j.getInt("left"), j.optString("issuer"))
+data class Code(val code: String, val left: Int, val period: Int, val issuer: String) {
+    constructor(j: JSONObject) : this(j.getString("code"), j.getInt("left"), j.optInt("period", 30), j.optString("issuer"))
 
     /** "123 456" */
     val spaced get() = if (code.length < 6) code else code.take(code.length / 2) + " " + code.drop(code.length / 2)

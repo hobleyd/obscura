@@ -83,6 +83,10 @@ dd { margin: 0 0 12px; display: flex; align-items: center; gap: 2px; }
 dd > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .mono { font-family: ui-monospace, monospace; font-size: 13.5px; }
 .code { font: 600 19px ui-monospace, monospace; letter-spacing: 0.06em; }
+.time-left { --tint: #22a35a; padding: 4px 4px 4px 8px; margin-left: -8px; border-radius: 7px;
+  background: linear-gradient(to right, color-mix(in srgb, var(--tint) 45%, transparent), color-mix(in srgb, var(--tint) 15%, transparent)) right / calc(var(--left) * 100%) 100% no-repeat; }
+.time-left.aging { --tint: #ffbf00; }
+.time-left.ending { --tint: #e0352b; }
 .notes { white-space: pre-wrap; }
 
 .banner, .error { margin: 0; padding: 9px 16px; background: var(--warn-paper); color: var(--warn-ink); font-size: 13px; }

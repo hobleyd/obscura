@@ -184,8 +184,8 @@ fun Do(name: String, doing: Doing, enabled: Boolean = true, tag: String = name, 
     }
 
 @Composable
-fun Between(content: @Composable RowScope.() -> Unit) = Line(
-    Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, content = content,
+fun Between(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) = Line(
+    modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, content = content,
 )
 
 /** Finger or face first, then the master password. */

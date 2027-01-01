@@ -139,6 +139,7 @@ struct Folder: Codable, Hashable, Sendable {
 struct Code: Codable, Hashable, Sendable {
     var code: String
     var left: Int
+    var period: Int
     var issuer: String
 
     /// "123 456"

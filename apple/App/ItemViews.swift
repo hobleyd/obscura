@@ -130,9 +130,33 @@ struct CodesView: View {
                     Button("Copy code", systemImage: "doc.on.doc") { copy(code.code) }
                         .labelStyle(.iconOnly).buttonStyle(.borderless)
                 }
+                .listRowBackground(TimeLeft(left: code.left, period: code.period))
             }
             .task(id: at) { if let new = try? await keeper.codes(id) { codes = new } }
         }
+    }
+}
+
+/// Behind a code: full when it's new, its left edge moving right each second
+/// until it's gone. Green for the first half, amber until the last sixth
+/// (15 and 25 seconds of 30), then red.
+struct TimeLeft: View {
+    var left: Int
+    var period: Int
+
+    var body: some View {
+        let period = max(period, 1)
+        let used = Double(period - left) / Double(period)
+        let colour: Color = used < 0.5 ? .green : used < 5.0 / 6 ? Color(red: 1, green: 0.75, blue: 0) : .red
+        GeometryReader { box in
+            ZStack(alignment: .trailing) {
+                Color(.secondarySystemGroupedBackground)
+                LinearGradient(colors: [colour.opacity(0.45), colour.opacity(0.15)], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: box.size.width * Double(left) / Double(period))
+            }
+        }
+        .animation(.linear(duration: 0.3), value: left)
+        .accessibilityHidden(true)
     }
 }
 

@@ -332,7 +332,9 @@ impl Obscura {
             .totp
             .iter()
             .filter_map(|t| {
-                Some(json!({ "code": t.code(now).ok()?, "left": t.seconds_left(now), "issuer": t.issuer }))
+                Some(json!({
+                    "code": t.code(now).ok()?, "left": t.seconds_left(now), "period": t.period(), "issuer": t.issuer,
+                }))
             })
             .collect();
         to_json(&codes)

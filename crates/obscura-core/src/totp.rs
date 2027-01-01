@@ -136,8 +136,13 @@ impl Totp {
     }
 
     pub fn seconds_left(&self, unix_seconds: u64) -> u64 {
-        let period = self.period.max(1);
+        let period = self.period();
         period - unix_seconds % period
+    }
+
+    /// How many seconds each code lasts.
+    pub fn period(&self) -> u64 {
+        self.period.max(1)
     }
 }
 
