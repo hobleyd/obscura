@@ -174,7 +174,7 @@ struct Proposal: Codable, Hashable, Sendable {
             case "insecure": "This page isn't secure: others on the network can read what's typed into it."
             case "internationalised": "This name uses letters that can pass for others. It's shown in its plain form."
             case "different_signer": "This app has the right name but comes from a different developer. It may be a copy."
-            case "unknown_signer": "iOS didn't say who made this app."
+            case "unknown_signer": "Your device didn't say who made this app."
             default: "Check this carefully."
             }
         }

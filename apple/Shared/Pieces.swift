@@ -1,10 +1,17 @@
 import SwiftUI
 
 extension Color {
+    #if os(macOS)
+    static let obscura = Color(nsColor: NSColor(name: nil) {
+        $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(red: 0.50, green: 0.82, blue: 0.75, alpha: 1) : NSColor(red: 0.12, green: 0.36, blue: 0.32, alpha: 1)
+    })
+    #else
     static let obscura = Color(uiColor: UIColor {
         $0.userInterfaceStyle == .dark
             ? UIColor(red: 0.50, green: 0.82, blue: 0.75, alpha: 1) : UIColor(red: 0.12, green: 0.36, blue: 0.32, alpha: 1)
     })
+    #endif
 }
 
 /// Runs one thing at a time, and says what went wrong.
@@ -86,7 +93,7 @@ struct UnlockView: View {
                 if needsKit {
                     TextField("Secret key, from the new emergency kit", text: $secret)
                         .autocorrectionDisabled()
-                        .textInputAutocapitalization(.characters)
+                        .typing(.capitals)
                 }
                 TaskButton("Unlock", problem: $problem) {
                     do {
@@ -103,11 +110,12 @@ struct UnlockView: View {
                     await opened()
                 }
                 .disabled(password.isEmpty)
+                .keyboardShortcut(.defaultAction)
             } footer: {
                 Text("It's also needed after a restart and every 14 days.")
             }
             Section {
-                TaskButton("Use Face ID", problem: $problem) { try await quickly() }
+                TaskButton("Use \(biometry)", problem: $problem) { try await quickly() }
                     .disabled(asking)
             }
         }
@@ -158,11 +166,11 @@ struct OfferView: View {
                 Section {
                     TaskButton("Fill anyway", problem: $problem, run: once)
                 } footer: {
-                    Text("iOS didn't say which app or website is asking, so Obscura can't check that it's the right one.")
+                    Text("\(systemName) didn't say which app or website is asking, so Obscura can't check that it's the right one.")
                 }
             }
         }
         .navigationTitle("Different place")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
     }
 }

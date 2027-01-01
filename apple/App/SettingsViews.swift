@@ -8,7 +8,7 @@ struct SettingsView: View {
     @State private var autofill: Bool?
 
     var body: some View {
-        List {
+        Rows {
             Section {
                 if autofill == true {
                     Label("AutoFill is on", systemImage: "checkmark.circle")
@@ -27,7 +27,7 @@ struct SettingsView: View {
                 }
                 Button("AutoFill settings") { Task { try? await ASSettingsHelper.openCredentialProviderAppSettings() } }
             } footer: {
-                Text("Lets Obscura fill passwords, codes and passkeys in Safari and apps. iOS keeps a list of your usernames and the sites they're for, so it can suggest them.")
+                Text("Lets Obscura fill passwords, codes and passkeys in Safari and apps. \(systemName) keeps a list of your usernames and the sites they're for, so it can suggest them.")
             }
             Section {
                 NavigationLink("Import from Bitwarden or 2FAS", value: Page.importing)
@@ -40,7 +40,7 @@ struct SettingsView: View {
                 Button("Lock now") { Task { await model.lock() } }
                 NavigationLink(value: Page.remove) { Text("Remove from this device").foregroundStyle(.red) }
             } footer: {
-                Text("Obscura locks \(Model.grace) seconds after you leave it.")
+                Text(Model.locks)
             }
         }
         .navigationTitle("Settings")
@@ -104,7 +104,7 @@ struct RecipeView: View {
             }
         }
         .navigationTitle("New passwords")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .task {
             guard now == nil else { return }
             do { try use(Recipe(await model.keeper.recipe())) } catch { problem = Problem.words(for: error) }
@@ -143,7 +143,7 @@ struct DevicesView: View {
     @State private var problem: String?
 
     var body: some View {
-        List {
+        Rows {
             ProblemRow(problem: problem)
             Section {
                 ForEach(devices) { device in
@@ -201,7 +201,7 @@ struct NewPasswordView: View {
             .disabled(password.isEmpty || next.isEmpty)
         }
         .navigationTitle("Master password")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
     }
 }
 
@@ -231,7 +231,7 @@ struct ShutOutView: View {
             }
         }
         .navigationTitle("Shut out a device")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
     }
 }
 
@@ -261,7 +261,7 @@ struct RenewView: View {
                 SecureField("Master password, as it is now", text: $password).textContentType(.password)
                     .accessibilityIdentifier("Master password")
                 ExactField(name: "Secret key", text: $secret, prompt: "If there's a new kit")
-                    .textInputAutocapitalization(.characters)
+                    .typing(.capitals)
                 TaskButton("Continue", problem: $problem) {
                     _ = try await model.keeper.renew(password: password, secretKey: secret)
                     model.path = []
@@ -273,7 +273,7 @@ struct RenewView: View {
             }
         }
         .navigationTitle("Sign in again")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
     }
 }
 
@@ -296,7 +296,11 @@ struct ImportView: View {
                 Section {
                     Text("Imported \(done).")
                 } footer: {
+                    #if os(macOS)
+                    Text("Now delete the export file, and empty the Bin.")
+                    #else
                     Text("Now delete the export file, and empty Recently Deleted in Files.")
+                    #endif
                 }
             } else if let preview {
                 review(preview)
@@ -357,7 +361,7 @@ struct ImportView: View {
             } header: {
                 Text("Matched \(homes.count) of \(preview.codes.count)")
             } footer: {
-                Text("Tap a code to choose the login it belongs to.")
+                Text("Choose a code to pick the login it belongs to.")
             }
         }
         if !preview.notices.isEmpty {
@@ -393,7 +397,7 @@ struct ImportHomePicker: View {
     @State private var problem: String?
 
     var body: some View {
-        List {
+        Rows {
             ProblemRow(problem: problem)
             Section {
                 choice(nil) { Text("None: make it an item of its own") }
@@ -405,8 +409,8 @@ struct ImportHomePicker: View {
             }
         }
         .navigationTitle("\(code.issuer) \(code.account)")
-        .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always))
+        .inlineTitle()
+        .alwaysSearchable($search)
         .task(id: search) {
             do { rows = try await model.keeper.list(search: search) } catch { problem = Problem.words(for: error) }
         }

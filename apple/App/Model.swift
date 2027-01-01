@@ -1,6 +1,9 @@
 import AuthenticationServices
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+#endif
 
 enum Page: Hashable {
     case item(String)
@@ -21,7 +24,11 @@ extension Kit: Hashable {
 final class Model {
     enum Stage: Equatable { case new, kit(Kit), ready }
 
+    #if OBSCURA_TEST
+    let keeper = Keeper(folder: TestSecrets.folder, secrets: TestSecrets())
+    #else
     let keeper = Keeper(folder: Keychain.folder, secrets: Keychain())
+    #endif
     var stage: Stage
     var unlocked = false
     var path: [Page] = []
@@ -31,12 +38,28 @@ final class Model {
     var unsent = 0
     var newcomers: [Device] = []
     private var syncing: Task<Void, Never>?
+    /// An edit that leaving the page would lose.
+    var unsaved = false
+
+    #if os(macOS)
+    /// Locked with no one there, so it waits for them before asking for a finger.
+    private(set) var resting = false
+    /// Where they chose to go from an edit that isn't saved.
+    var wanted: Page?
+    private var watching = false
+
+    /// A Mac app is never stopped, so this is for one left open.
+    static let grace = 5 * 60
+    static let locks = "Obscura locks when the Mac sleeps, its screen locks or another person uses it, and after \(grace / 60) minutes without being used."
+    #else
     private var leaving = UIBackgroundTaskIdentifier.invalid
     private var locking: Task<Void, Never>?
 
     /// iOS gives an app about 30 seconds after it's left before stopping it.
     /// Waiting longer would mean keys staying in memory for as long as it liked.
     static let grace = 20
+    static let locks = "Obscura locks \(grace) seconds after you leave it."
+    #endif
 
     init() { stage = keeper.isSetUp ? .ready : .new }
 
@@ -55,6 +78,9 @@ final class Model {
         syncing?.cancel()
         // Out of sight first, whatever the vault is busy with.
         unlocked = false
+        #if os(macOS)
+        (resting, wanted) = (true, nil)
+        #endif
         rows = []
         search = ""
         // What someone was typing is worth keeping; it's under the lock screen.
@@ -68,6 +94,55 @@ final class Model {
         (unlocked, rows, path, stage) = (false, [], [], .new)
     }
 
+    #if os(macOS)
+    /// A sidebar is always there to choose from, even during an edit.
+    func go(_ page: Page) {
+        if unsaved { wanted = page } else { path = [page] }
+    }
+
+    func discard(for page: Page) {
+        unsaved = false
+        (path, wanted) = ([page], nil)
+    }
+
+    /// For as long as the app runs.
+    func watch() async {
+        guard !watching else { return }
+        watching = true
+        let (here, mac) = (NotificationCenter.default, NSWorkspace.shared.notificationCenter)
+        let all = DistributedNotificationCenter.default()
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+            on(mac, name) { $0.leave() }
+        }
+        on(all, Notification.Name("com.apple.screenIsLocked")) { $0.leave() }
+        on(all, Notification.Name("com.apple.screenIsUnlocked")) { if NSApp.isActive { $0.resting = false } }
+        on(here, NSApplication.didBecomeActiveNotification) {
+            $0.resting = false
+            if $0.unlocked { $0.keepSynced() }
+        }
+        on(here, NSApplication.willTerminateNotification) { _ in Clipboard.clear() }
+
+        var used = Moment.now.running
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(5))
+            let now = Moment.now.running
+            let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+            if !unlocked || NSApp.isActive { used = max(used, now - (unlocked ? idle : 0)) }
+            if unlocked, now - used >= Double(Self.grace) { await lock() }
+        }
+    }
+
+    private func on(_ center: NotificationCenter, _ name: Notification.Name, _ act: @escaping @MainActor (Model) -> Void) {
+        center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { act(self) } }
+        }
+    }
+
+    private func leave() {
+        guard unlocked else { return }
+        Task { await lock() }
+    }
+    #else
     func phaseChanged(to phase: ScenePhase) {
         switch phase {
         case .background where unlocked:
@@ -93,6 +168,7 @@ final class Model {
         UIApplication.shared.endBackgroundTask(leaving)
         leaving = .invalid
     }
+    #endif
 
     // ---- contents ----
 
@@ -149,8 +225,12 @@ final class Model {
     }
 }
 
-/// Copied secrets stay on this phone and go after a minute.
-func copy(_ text: String) {
+/// Copied secrets stay on this device and go after a minute.
+@MainActor func copy(_ text: String) {
+    #if os(macOS)
+    Clipboard.put(text)
+    #else
     UIPasteboard.general.setItems(
         [[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true, .expirationDate: Date(timeIntervalSinceNow: 60)])
+    #endif
 }

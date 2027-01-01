@@ -8,7 +8,14 @@ struct Keychain: Secrets {
     static let group = Bundle.main.object(forInfoDictionaryKey: "ObscuraGroup") as! String
 
     static var folder: URL {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)!
+        #if os(macOS)
+        // It isn't always there the first time.
+        let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)!.appending(path: "Vault")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        return folder
+        #else
+        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)!
+        #endif
     }
 
     private func query(_ name: String) -> [CFString: Any] {
@@ -74,9 +81,9 @@ struct Keychain: Secrets {
     private func problem(with error: LAError) -> Problem? {
         switch error.code {
         case .userCancel, .userFallback, .appCancel, .systemCancel: nil
-        case .biometryLockout: Problem("Face ID is locked. Use your master password.")
-        case .biometryNotAvailable, .biometryNotEnrolled: Problem("Face ID is off for Obscura. Use your master password.")
-        default: Problem("Face ID didn't work (\(error.code.rawValue)). Try again, or use your master password.")
+        case .biometryLockout: Problem("\(biometry) is locked. Use your master password.")
+        case .biometryNotAvailable, .biometryNotEnrolled: Problem("\(biometry) is off for Obscura. Use your master password.")
+        default: Problem("\(biometry) didn't work (\(error.code.rawValue)). Try again, or use your master password.")
         }
     }
 
@@ -91,7 +98,7 @@ struct Keychain: Secrets {
         forgetQuickUnlock()
         guard LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil),
             let access = SecAccessControlCreateWithFlags(nil, when, .biometryCurrentSet, nil)
-        else { throw Problem("Face ID isn't set up.") }
+        else { throw Problem("\(biometry) isn't set up.") }
         try put("quick-unlock", JSONEncoder().encode(quickUnlock), [kSecAttrAccessControl: access])
     }
 
@@ -102,3 +109,25 @@ struct Keychain: Secrets {
         SecItemDelete(query("secret-key") as CFDictionary)
     }
 }
+
+#if OBSCURA_TEST
+/// For scripts/test-mac.sh: macOS lets only an app signed by a developer use
+/// the keychain and the AutoFill extension. Never in an app that's installed.
+final class TestSecrets: Secrets, @unchecked Sendable {
+    private let lock = NSLock()
+    private var key: String?
+
+    static let folder: URL = {
+        let folder = URL.applicationSupportDirectory.appending(path: "Test \(ProcessInfo.processInfo.processIdentifier)")
+        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }()
+
+    func secretKey() throws -> String? { lock.withLock { key } }
+    func keep(secretKey: String) throws { lock.withLock { key = secretKey } }
+    func quickUnlock() async throws -> QuickUnlock? { nil }
+    func keep(quickUnlock: QuickUnlock) throws {}
+    func forgetQuickUnlock() {}
+    func forgetEverything() { lock.withLock { key = nil } }
+}
+#endif

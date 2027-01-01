@@ -1,13 +1,16 @@
 #!/bin/bash
 # Makes apple/Obscura.xcodeproj and the Rust library it needs. On a Mac, with
 # Xcode, rustup and XcodeGen (brew install xcodegen). `sim` builds only for the
-# simulator, which is quicker.
+# simulator, which is quicker, and `mac` only for the Mac app. Each replaces the last.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=apple/Generated
-TARGETS="aarch64-apple-ios-sim"
-[ "${1:-}" = sim ] || TARGETS="$TARGETS aarch64-apple-ios"
-export IPHONEOS_DEPLOYMENT_TARGET=26.2
+case ${1:-} in
+  sim) TARGETS="aarch64-apple-ios-sim" ;;
+  mac) TARGETS="aarch64-apple-darwin" ;;
+  *) TARGETS="aarch64-apple-ios-sim aarch64-apple-ios" ;;
+esac
+export IPHONEOS_DEPLOYMENT_TARGET=26.2 MACOSX_DEPLOYMENT_TARGET=26.2
 
 rustup target add $TARGETS
 rm -rf "$OUT"

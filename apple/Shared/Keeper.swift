@@ -90,13 +90,15 @@ actor Keeper {
         let data = Data(try vault.parts().profile.utf8)
         #if os(iOS)
         try data.write(to: file, options: [.atomic, .completeFileProtection])
+        #else
+        try data.write(to: file, options: .atomic)
+        #endif
+        #if canImport(Darwin)
         var file = file
         var values = URLResourceValues()
         // A copy in a backup would only be out of date; the server has it all.
         values.isExcludedFromBackup = true
         try file.setResourceValues(values)
-        #else
-        try data.write(to: file, options: .atomic)
         #endif
         seen = data
     }

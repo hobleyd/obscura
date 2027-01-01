@@ -8,7 +8,7 @@ struct ItemView: View {
     @State private var problem: String?
 
     var body: some View {
-        List {
+        Rows {
             ProblemRow(problem: problem)
             if let item {
                 contents(item)
@@ -146,7 +146,9 @@ struct TimeLeft: View {
         let colour: Color = used < 0.5 ? .green : used < 5.0 / 6 ? Color(red: 1, green: 0.75, blue: 0) : .red
         GeometryReader { box in
             ZStack(alignment: .trailing) {
+                #if os(iOS)
                 Color(.secondarySystemGroupedBackground)
+                #endif
                 LinearGradient(colors: [colour.opacity(0.45), colour.opacity(0.15)], startPoint: .leading, endPoint: .trailing)
                     .frame(width: box.size.width * Double(left) / Double(period))
             }
@@ -213,13 +215,15 @@ struct EditView: View {
         // Without the button there's no swipe either.
         .navigationBarBackButtonHidden(unsaved)
         .navigationTitle(id == nil ? "New item" : "Edit")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .toolbar {
             if unsaved { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { leaving = true } } }
             ToolbarItem(placement: .primaryAction) {
                 TaskButton("Save", problem: $problem, run: save).disabled(item?.title.isEmpty ?? true)
             }
         }
+        .onChange(of: unsaved, initial: true) { model.unsaved = $1 }
+        .onDisappear { model.unsaved = false }
         .confirmationDialog("Discard your changes?", isPresented: $leaving, titleVisibility: .visible) {
             Button("Discard changes", role: .destructive) { _ = model.path.popLast() }
             Button("Keep editing", role: .cancel) {}
@@ -234,16 +238,18 @@ struct EditView: View {
     @ViewBuilder private func fields(_ item: Binding<Item>) -> some View {
         Section {
             TextField("Name", text: item.title).accessibilityIdentifier("Name")
-            ExactField(name: "Username", text: item.username).keyboardType(.emailAddress)
+            ExactField(name: "Username", text: item.username).typing(.email)
             ExactField(name: "Password", text: item.password).monospaced()
             Button("Generate a password") { make(phrase: false) }
             Button("Generate a pass phrase") { make(phrase: true) }
         }
         Section { FolderPicker(folder: item.folder) }
         Section {
-            ForEach(item.wrappedValue.places, id: \.self) { PlaceLabel(place: $0) }
-                .onDelete { item.wrappedValue.places.remove(atOffsets: $0) }
-            ExactField(name: "Add website", text: $address, prompt: "example.com").keyboardType(.URL)
+            ForEach(item.wrappedValue.places, id: \.self) { place in
+                Removable { item.wrappedValue.places.removeAll { $0 == place } } content: { PlaceLabel(place: place) }
+            }
+            .onDelete { item.wrappedValue.places.remove(atOffsets: $0) }
+            ExactField(name: "Add website", text: $address, prompt: "example.com").typing(.address)
             if !address.isEmpty { Toggle("This address only, not its subdomains", isOn: $exact) }
         } header: {
             Text("Websites and apps")
@@ -252,18 +258,24 @@ struct EditView: View {
         }
         Section {
             ForEach(item.wrappedValue.totp, id: \.self) { t in
-                LabeledContent("One-time code", value: t["issuer"]?.text ?? "")
+                Removable { item.wrappedValue.totp.removeAll { $0 == t } } content: {
+                    LabeledContent("One-time code", value: t["issuer"]?.text ?? "")
+                }
             }
             .onDelete { item.wrappedValue.totp.remove(atOffsets: $0) }
             ForEach(item.wrappedValue.passkeys, id: \.self) { p in
-                LabeledContent(p["replaced"] == nil ? "Passkey" : "Older passkey", value: p["rp_id"]?.text ?? "")
+                Removable { item.wrappedValue.passkeys.removeAll { $0 == p } } content: {
+                    LabeledContent(p["replaced"] == nil ? "Passkey" : "Older passkey", value: p["rp_id"]?.text ?? "")
+                }
             }
             .onDelete { item.wrappedValue.passkeys.remove(atOffsets: $0) }
             ExactField(name: "Add code", text: $secret, prompt: "Secret or otpauth://")
         } header: {
             Text("One-time codes and passkeys")
         } footer: {
+            #if os(iOS)
             Text("Swipe left on one to remove it.")
+            #endif
         }
         Section("Notes") { TextField("Notes", text: item.notes, axis: .vertical).lineLimit(2...) }
         if let id { Section { DeleteButton(ids: [id]) { model.path = [] } } }

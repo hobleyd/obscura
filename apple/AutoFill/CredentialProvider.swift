@@ -1,7 +1,7 @@
 import AuthenticationServices
 import SwiftUI
 
-/// What iOS wants, in terms that can be passed around.
+/// What the system wants, in terms that can be passed around.
 enum Ask {
     /// A login (or a passkey, if `site` is asking for one) chosen from a list.
     case choose(places: [String], site: PasskeyAsk?)
@@ -38,10 +38,17 @@ struct SaveAsk: Sendable {
     var password: String
 }
 
-/// iOS starts this for each request, in its own process. Every one needs
-/// Face ID or the master password: nothing is given out in the background.
+/// The system starts this for each request, in its own process. Every one needs
+/// a face, a finger or the master password: nothing is given out in the background.
 final class CredentialProviderViewController: ASCredentialProviderViewController {
     private let keeper = Keeper(folder: Keychain.folder, secrets: Keychain())
+
+    #if os(macOS)
+    override func loadView() {
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 460, height: 520))
+        preferredContentSize = view.frame.size
+    }
+    #endif
 
     // ---- requests ----
 
@@ -94,7 +101,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     override func prepareInterfaceForExtensionConfiguration() { show(.welcome) }
 
-    /// App IDs come from iOS itself, so an app can't claim to be another.
+    /// App IDs come from the system itself, so an app can't claim to be another.
     private func place(_ service: ASCredentialServiceIdentifier) -> String {
         switch service.type {
         case .app: "ios:\(service.identifier)"
@@ -135,11 +142,20 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     private func show(_ ask: Ask) {
         children.forEach { $0.view.removeFromSuperview(); $0.removeFromParent() }
-        let host = UIHostingController(rootView: AskView(ask: ask, keeper: keeper, provider: self).tint(.obscura))
+        let asking = AskView(ask: ask, keeper: keeper, provider: self).tint(.obscura).formStyle(.grouped)
+        #if os(macOS)
+        let host = NSHostingController(rootView: asking)
+        addChild(host)
+        host.view.frame = view.bounds
+        host.view.autoresizingMask = [.width, .height]
+        view.addSubview(host.view)
+        #else
+        let host = UIHostingController(rootView: asking)
         addChild(host)
         host.view.frame = view.bounds
         host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(host.view)
         host.didMove(toParent: self)
+        #endif
     }
 }

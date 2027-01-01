@@ -16,7 +16,7 @@ struct FolderView: View {
     @State private var problem: String?
 
     var body: some View {
-        List {
+        Rows {
             ProblemRow(problem: problem)
             RowLinks(rows: model.rows.filter { $0.folder == name })
         }
@@ -81,6 +81,12 @@ struct FolderPicker: View {
     }
 }
 
+#if os(macOS)
+private let chooseWords = "Choose items to move them to a folder, or delete them. Hold ⌘ or ⇧ to choose several."
+#else
+private let chooseWords = "Tick items to move them to a folder, or delete them."
+#endif
+
 /// Many at once.
 struct OrganiseView: View {
     @Environment(Model.self) private var model
@@ -97,13 +103,13 @@ struct OrganiseView: View {
                 Section(name.isEmpty ? "No folder" : name) { ForEach(rows) { RowLabel(row: $0) } }
             }
         }
-        .environment(\.editMode, .constant(.active))
+        .choosingSeveral()
         .searchable(text: $search)
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading) {
                 ProblemRow(problem: problem)
                 if chosen.isEmpty {
-                    Text("Tick items to move them to a folder, or delete them.").foregroundStyle(.secondary)
+                    Text(chooseWords).foregroundStyle(.secondary)
                 } else {
                     FolderPicker(folder: $folder)
                     TaskButton(folder.isEmpty ? "Take \(chosen.count) out of folders" : "Move \(chosen.count) to \(folder)", problem: $problem) {
@@ -124,7 +130,7 @@ struct OrganiseView: View {
             .background(.bar)
         }
         .navigationTitle("Organise")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .task(id: search) { do { try await load() } catch { problem = Problem.words(for: error) } }
     }
 

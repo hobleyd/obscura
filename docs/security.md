@@ -280,6 +280,28 @@ that iOS starts for each request; both open the same encrypted file.
 - **The app locks** 20 seconds after it's left, hides its contents in the app
   switcher, and puts copied secrets on this phone's clipboard only, for a minute.
 
+## Mac app
+
+The iPhone app's code in a native window, with its own AutoFill extension, which
+fills in Safari and other apps that ask macOS for passwords. All of the above
+holds, with Touch ID for Face ID, except:
+
+- **On disk**, the sealed vault isn't under file protection, which macOS doesn't
+  have: FileVault is what protects it from someone with the Mac switched off. It
+  stays out of Time Machine. It and the keychain items are in groups that macOS
+  opens only to apps signed by the same developer team.
+- **The app locks** when the Mac sleeps, its screen locks or someone else uses
+  it, and after 5 minutes without being used. Closing the window quits it. Anyone
+  at the Mac before then can read everything, so lock the screen when leaving.
+- **Copied secrets** stay off Universal Clipboard, are marked for clipboard
+  managers to ignore, and are cleared after a minute or on quitting, unless
+  something else was copied since. Until then any app on the Mac can read them.
+- **Other programs** running as the same person are kept out by the app's
+  sandbox, hardened runtime and signature, but one that can record the screen or
+  the keyboard sees what the person does.
+- **The tests** use a build without the keychain or AutoFill, which keeps the
+  secret key in memory. It's made only by `scripts/test-mac.sh`.
+
 ## Android app
 
 Compose around the same Rust core. The app, its autofill service and its

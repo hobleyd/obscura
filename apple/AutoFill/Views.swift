@@ -26,11 +26,25 @@ struct AskView: View {
                 }
             }
             .navigationTitle("Obscura")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
+            #if os(iOS)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { provider.cancel(.userCanceled) } }
             }
+            #endif
         }
+        #if os(macOS)
+        // A sheet in another app's window has no toolbar.
+        .safeAreaInset(edge: .bottom) {
+            HStack {
+                Label("Obscura", systemImage: "key").foregroundStyle(.secondary)
+                Spacer()
+                Button("Cancel") { provider.cancel(.userCanceled) }.keyboardShortcut(.cancelAction)
+            }
+            .padding()
+            .background(.bar)
+        }
+        #endif
     }
 
     private var welcome: some View {
@@ -103,6 +117,9 @@ struct ChooseView: View {
 
     var body: some View {
         List {
+            #if os(macOS)
+            TextField("Search", text: $search, prompt: Text("Search")).textFieldStyle(.roundedBorder).labelsHidden()
+            #endif
             ProblemRow(problem: problem)
             if !passkeys.isEmpty {
                 Section("Passkeys") {
@@ -127,7 +144,9 @@ struct ChooseView: View {
                 ContentUnavailableView(codes ? "No codes" : "No logins", systemImage: "key")
             }
         }
+        #if os(iOS)
         .searchable(text: $search)
+        #endif
         .task(id: search) { do { try await load() } catch { problem = Problem.words(for: error) } }
         .navigationDestination(item: $offer) { offer in
             OfferView(title: offer.row.name, proposal: offer.proposal) {

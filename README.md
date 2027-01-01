@@ -16,7 +16,7 @@ Everything is encrypted on your devices; the server only ever holds ciphertext.
 | Extensions: Firefox, Chrome, Edge | written and tested, unreviewed; not in the stores |
 | Web app | written and tested, unreviewed |
 | iPhone and iPad: app and AutoFill | written, tested in the simulator only |
-| macOS and Safari | planned |
+| macOS app, and AutoFill in Safari | being written |
 | Android | written, tested in the emulator only (Android 16) |
 | Sharing between family members | planned |
 
@@ -29,7 +29,7 @@ Everything is encrypted on your devices; the server only ever holds ciphertext.
 - `extension`: the browser extensions.
 - `android`: the Android app.
 - `web`: what the web app has in place of the extension's browser-only parts.
-- `apple`: the iPhone app. `Shared` is common to it and its AutoFill extension.
+- `apple`: the iPhone and Mac apps. `Shared` is common to them and their AutoFill extensions; `Mac` is the Mac's own.
 - `crates/obscura-server`: the server. `compose.example.yml` shows how to run it.
 - [`docs/security.md`](docs/security.md): the threat model, the design and its known limits. Read this first.
 
@@ -96,6 +96,22 @@ app's settings.
 `scripts/test-swift-engine.sh` tests what the app and its extension share, on a
 Mac or Linux. `scripts/build-ios.sh sim && scripts/test-ios.sh` runs the app in a
 simulator, down to making and using a passkey in Safari.
+
+## Mac app
+
+Needs macOS 26.2 or later on Apple silicon, and the same as the iPhone app to
+build: Xcode, XcodeGen, `apple/Local.xcconfig` and a paid developer account.
+
+```bash
+./scripts/build-ios.sh mac
+xcodebuild -project apple/Obscura.xcodeproj -scheme ObscuraMac -configuration Release \
+  -destination generic/platform=macOS -derivedDataPath target/xcode-mac \
+  -allowProvisioningUpdates -allowProvisioningDeviceRegistration build
+ditto target/xcode-mac/Build/Products/Release/Obscura.app /Applications/Obscura.app
+```
+
+Quit Obscura before installing over it; its data is kept. Then turn on AutoFill
+in the app's settings. `scripts/test-mac.sh` tests the app, without AutoFill.
 
 ## Android app
 

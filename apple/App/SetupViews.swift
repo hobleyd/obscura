@@ -2,7 +2,7 @@ import SwiftUI
 
 struct WelcomeView: View {
     var body: some View {
-        List {
+        Rows {
             Section {
                 NavigationLink { CreateView() } label: {
                     VStack(alignment: .leading) {
@@ -36,8 +36,10 @@ struct ExactField: View {
             TextField(name, text: $text, prompt: Text(prompt))
                 .multilineTextAlignment(.trailing)
                 .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                .typing(.exactly)
                 .accessibilityIdentifier(name)
+                // Or a Mac shows its name twice.
+                .labelsHidden()
         }
     }
 }
@@ -48,14 +50,14 @@ struct CreateView: View {
     @State private var invite = ""
     @State private var password = ""
     @State private var again = ""
-    @State private var device = UIDevice.current.name
+    @State private var device = deviceName
     @State private var problem: String?
 
     var body: some View {
         Form {
             ProblemRow(problem: problem)
             Section {
-                ExactField(name: "Server", text: $server, prompt: "https://vault.example").keyboardType(.URL)
+                ExactField(name: "Server", text: $server, prompt: "https://vault.example").typing(.address)
                 ExactField(name: "Invitation", text: $invite)
                 ExactField(name: "Device name", text: $device)
             }
@@ -82,20 +84,22 @@ struct JoinView: View {
     @State private var account = ""
     @State private var secret = ""
     @State private var password = ""
-    @State private var device = UIDevice.current.name
+    @State private var device = deviceName
     @State private var problem: String?
 
     var body: some View {
         Form {
             ProblemRow(problem: problem)
             Section {
-                ExactField(name: "Server", text: $server, prompt: "https://vault.example").keyboardType(.URL)
+                ExactField(name: "Server", text: $server, prompt: "https://vault.example").typing(.address)
                 ExactField(name: "Account id", text: $account)
-                ExactField(name: "Secret key", text: $secret, prompt: "OB1-…").textInputAutocapitalization(.characters)
+                ExactField(name: "Secret key", text: $secret, prompt: "OB1-…").typing(.capitals)
             } header: {
                 Text("From your emergency kit")
             } footer: {
+                #if os(iOS)
                 Text("To scan them from paper, tap a field and choose Scan Text.")
+                #endif
             }
             Section {
                 SecureField("Master password", text: $password).textContentType(.oneTimeCode).accessibilityIdentifier("Master password")
@@ -177,7 +181,7 @@ struct NewKitView: View {
             }
         }
         .navigationTitle("Your new emergency kit")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
     }
 }
 
@@ -185,6 +189,25 @@ extension Kit {
     var lines: [(String, String)] { [("Server", server), ("Account id", account), ("Secret key", secret_key)] }
 
     @MainActor func print() {
+        #if os(macOS)
+        let words = NSMutableAttributedString()
+        let add = { (text: String, font: NSFont) in
+            words.append(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.black]))
+        }
+        let plain = NSFont.systemFont(ofSize: 12)
+        add("Obscura emergency kit\n\n", .boldSystemFont(ofSize: 24))
+        for (name, value) in lines {
+            add("\(name)\n", plain)
+            add("\(value)\n\n", .monospacedSystemFont(ofSize: 13, weight: .bold))
+        }
+        add("Master password (by hand, if you wish)\n\n\n______________________________\n\n", plain)
+        add("With this and the master password, anyone can read everything in the vault.", plain)
+        let page = NSTextView(frame: NSRect(x: 0, y: 0, width: 450, height: 640))
+        page.textStorage?.setAttributedString(words)
+        let paper = NSPrintInfo()
+        (paper.topMargin, paper.bottomMargin, paper.leftMargin, paper.rightMargin) = (72, 72, 72, 72)
+        NSPrintOperation(view: page, printInfo: paper).run()
+        #else
         let rows = lines.map { "<p>\($0.0)<br><b style='font-family:monospace'>\($0.1)</b></p>" }.joined()
         let page = UIMarkupTextPrintFormatter(markupText: """
             <h1>Obscura emergency kit</h1>\(rows)<p>Master password (by hand, if you wish)<br><br>______________________________</p>
@@ -194,5 +217,6 @@ extension Kit {
         let printer = UIPrintInteractionController.shared
         printer.printFormatter = page
         printer.present(animated: true)
+        #endif
     }
 }
