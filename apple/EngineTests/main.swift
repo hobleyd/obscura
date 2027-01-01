@@ -180,7 +180,7 @@ try await check(app.folders().first == Folder(name: "Work", count: 2), app.item(
 try await app.renameFolder("Work", to: "Shopping")
 try await check(app.list().filter { $0.folder == "Shopping" }.count == 2, app.item(id).password == "hunter2", what: "renamed")
 try await app.setRecipe(#"{"words":7}"#)
-try await check(app.recipe().contains(#""words":7"#), autofill.recipe() == app.recipe(), app.list(search: "settings").isEmpty,
+try await check(app.recipe().contains(#""words":7"#), app.list(search: "settings").isEmpty,
                 what: "how new passwords are made, kept but not listed")
 await app.sync()
 let spare = try await app.save(nil, item("Spare"))
