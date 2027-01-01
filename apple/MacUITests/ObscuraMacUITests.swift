@@ -123,8 +123,13 @@ final class ObscuraMacUITests: XCTestCase {
         type("Shopping", into: app.textFields["New folder's name"])
         picture("5 folder")
         click(button("Move 1 to Shopping"))
-        XCTAssert(button("Change Shopping").waitForExistence(timeout: 10), "it isn't in the folder")
+        let folder = named("Shopping", in: sidebar)
+        XCTAssert(folder.waitForExistence(timeout: 10), "it isn't in the folder")
         picture("5 moved")
+        // Its button, at the far end of the heading.
+        folder.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -8, dy: 0)).click()
+        XCTAssert(wait { self.named("Another site", in: self.app.scrollViews.element(boundBy: self.app.scrollViews.count - 1)).exists }, "the folder's page didn't open")
+        picture("5 folder's page")
     }
 
     private func keepAnEdit() {

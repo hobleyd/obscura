@@ -119,6 +119,10 @@ struct SidebarView: View {
                             Button("Change \(folder.name)", systemImage: "ellipsis.circle") { model.go(.folder(folder.name)) }
                                 .labelStyle(.iconOnly).buttonStyle(.borderless)
                         }
+                        .contentShape(.rect)
+                        .contextMenu { Button("Rename or remove…") { model.go(.folder(folder.name)) } }
+                        // A sidebar reads a heading out as one thing, without its button.
+                        .accessibilityAction(named: "Rename or remove") { model.go(.folder(folder.name)) }
                     }
                 }
                 let loose = model.rows.filter(\.folder.isEmpty)
