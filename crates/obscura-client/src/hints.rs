@@ -69,9 +69,10 @@ impl Client {
 pub fn logins<'a>(hints: &'a [Hint], target: &Target) -> Vec<Login<'a>> {
     let best = |h: &Hint| h.places.iter().map(|p| p.matches(target)).max().unwrap_or(Match::No);
     let exact = hints.iter().any(|h| best(h) == Match::Exact);
-    hints
-        .iter()
-        .filter(|h| crate::belongs(best(h), exact) == 2)
+    let mut found: Vec<_> = hints.iter().filter(|h| crate::belongs(best(h), exact) == 2).collect();
+    found.sort_by_cached_key(|h| crate::by_name(&h.title, &h.username));
+    found
+        .into_iter()
         .map(|h| Login {
             id: h.id,
             title: &h.title,
@@ -88,7 +89,7 @@ pub fn passkeys(hints: &[Hint], rp_id: &str, allowed: &[String]) -> Vec<Choice> 
         .flat_map(|h| h.passkeys.iter().map(move |k| (h, k)))
         .filter(|(_, k)| k.rp_id == rp_id && (allowed.is_empty() || allowed.contains(&k.credential_id)))
         .collect();
-    found.sort_by_key(|(_, k)| k.replaced);
+    found.sort_by_cached_key(|(h, k)| (k.replaced, crate::by_name(&h.title, &k.user_name)));
     found
         .into_iter()
         .map(|(h, k)| Choice {

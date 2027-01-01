@@ -139,7 +139,7 @@ impl Client {
                 }
             }
         }
-        found.sort_by_key(|(replaced, _)| *replaced);
+        found.sort_by_cached_key(|(replaced, c)| (*replaced, crate::by_name(&c.title, &c.user_name)));
         found.into_iter().map(|(_, choice)| choice).collect()
     }
 

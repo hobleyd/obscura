@@ -705,7 +705,7 @@ impl Client {
         self.store_pending()
     }
 
-    /// Those for `target` first, then by title.
+    /// Those for `target` first. Both they and the rest are by name.
     pub fn list(&self, target: Option<&Target>, search: &str) -> Vec<Row> {
         let words: Vec<String> = search.split_whitespace().map(str::to_lowercase).collect();
         let exact = target.is_some_and(|t| self.has_exact(t));
@@ -731,9 +731,7 @@ impl Client {
                 passkey: !item.passkeys.is_empty(),
             })
             .collect();
-        rows.sort_by_cached_key(|r| {
-            (std::cmp::Reverse(r.matches), r.title.to_lowercase(), r.username.clone())
-        });
+        rows.sort_by_cached_key(|r| (r.matches != 2, by_name(&r.title, &r.username)));
         rows
     }
 
@@ -775,6 +773,13 @@ pub(crate) fn belongs(found: Match, exact: bool) -> u8 {
         Match::Site | Match::NeedsConfirmation => 1,
         Match::No => 0,
     }
+}
+
+/// What lists are sorted by: A to Z, whatever the case. Clients show an item
+/// without a name as "Untitled".
+pub(crate) fn by_name(title: &str, username: &str) -> (String, String) {
+    let title = if title.trim().is_empty() { "Untitled" } else { title.trim() };
+    (title.to_lowercase(), username.trim().to_lowercase())
 }
 
 /// A folder's name, as typed.
@@ -1257,6 +1262,41 @@ pub(crate) mod tests {
         server.sync(&mut a);
         assert_eq!(server.sync(&mut b).conflicts, 0);
         assert_eq!((titles(&a), titles(&b)), (vec!["Shop".to_string()], vec!["Shop".to_string()]));
+    }
+
+    #[test]
+    fn lists_go_from_a_to_z() {
+        let (_, mut a, _) = two_devices();
+        let site = |address: &str| {
+            obscura_core::matching::Association::website(address, Default::default()).unwrap()
+        };
+        for (title, username, address) in [
+            ("zebra", "", "www.example.com"),
+            ("Mango", "", "other.example.com"),
+            ("", "", "one.org"),
+            ("  banana", "", "two.org"),
+            ("apple", "Zoe", "three.org"),
+            ("Apple", "adam", "four.org"),
+            ("Yak", "", "www.example.com"),
+        ] {
+            let mut it = item(title, "p");
+            it.username = username.into();
+            it.associations.push(site(address));
+            a.save(None, it, 1).unwrap();
+        }
+        let names = |rows: Vec<Row>| rows.into_iter().map(|r| r.title + &r.username).collect::<Vec<_>>();
+        assert_eq!(
+            names(a.list(None, "")),
+            ["Appleadam", "appleZoe", "  banana", "Mango", "", "Yak", "zebra"]
+        );
+        // Mango is for the same site, but that doesn't put it before the apples.
+        let at = Target::web("https://www.example.com").unwrap();
+        assert_eq!(
+            names(a.list(Some(&at), "")),
+            ["Yak", "zebra", "Appleadam", "appleZoe", "  banana", "Mango", ""]
+        );
+        let hinted = serde_json::to_value(hints::logins(&a.hints(), &at)).unwrap();
+        assert_eq!([&hinted[0]["title"], &hinted[1]["title"]], ["Yak", "zebra"]);
     }
 
     #[test]

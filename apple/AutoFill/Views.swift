@@ -156,7 +156,8 @@ struct ChooseView: View {
         if let site { passkeys = try await keeper.passkeys(for: site.site, allowed: site.allowed) }
         var best: [String: Row] = [:]
         var order: [String] = []
-        for place in places.isEmpty ? [""] : places {
+        // First without a place, for the order: one place's has its own logins on top.
+        for place in [""] + places {
             for row in try await keeper.list(at: place, search: search) where codes ? row.totp : row.password {
                 if best[row.id] == nil { order.append(row.id) }
                 if row.matches >= best[row.id]?.matches ?? 0 { best[row.id] = row }
