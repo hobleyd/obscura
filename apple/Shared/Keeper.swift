@@ -464,10 +464,14 @@ actor Keeper {
     func sync() async {
         while let running = syncing { await running.value }
         guard vault != nil, !changing else { return }
-        let task = Task { await syncOnce() }
+        // Cleared by the task itself: waiting for one that's over doesn't give
+        // way, so a second caller would go round forever and hold everything up.
+        let task = Task {
+            await syncOnce()
+            syncing = nil
+        }
         syncing = task
         await task.value
-        syncing = nil
     }
 
     private func syncOnce() async {

@@ -61,7 +61,7 @@ final class ObscuraUITests: XCTestCase {
 
     /// Safari can show a page well before it takes taps on it.
     private func tap(_ element: XCUIElement, until worked: () -> Bool, line: UInt = #line) {
-        guard element.waitForExistence(timeout: 20) else { return XCTFail("no \(element)", line: line) }
+        guard element.waitForExistence(timeout: 60) else { return XCTFail("no \(element)", line: line) }
         for _ in 0..<8 {
             press(element)
             for _ in 0..<10 {

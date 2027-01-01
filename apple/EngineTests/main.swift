@@ -190,6 +190,21 @@ try await check(app.list(search: "spare").isEmpty, app.unsent == 1, what: "delet
 await app.sync()
 _ = try await app.save(nil, item("Later"))
 
+// Several at once, as when the app is opened while a sync is under way.
+let stuck = Task.detached {
+    try await Task.sleep(for: .seconds(60))
+    print("FAILED: syncing several times at once got stuck")
+    exit(1)
+}
+for _ in 0..<50 {
+    await withTaskGroup(of: Void.self) { group in
+        for _ in 0..<4 { group.addTask { await app.sync() } }
+    }
+}
+stuck.cancel()
+print("synced several times at once")
+_ = try await app.save(nil, item("Later still"))
+
 // No server.
 kill(pid_t(CommandLine.arguments[4])!, SIGTERM)
 try await Task.sleep(for: .seconds(1))

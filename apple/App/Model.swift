@@ -53,12 +53,13 @@ final class Model {
 
     func lock() async {
         syncing?.cancel()
-        await keeper.lock()
+        // Out of sight first, whatever the vault is busy with.
         unlocked = false
         rows = []
         search = ""
         // What someone was typing is worth keeping; it's under the lock screen.
         if case .edit = path.last {} else { path = [] }
+        await keeper.lock()
     }
 
     func forgotten() async {
@@ -104,7 +105,8 @@ final class Model {
 
     func reload() async {
         // The AutoFill extension may have changed things too.
-        if let found = try? await keeper.list(search: search) { rows = found }
+        // It may have locked while this waited.
+        if let found = try? await keeper.list(search: search), unlocked { rows = found }
         (status, unsent) = (await keeper.status, await keeper.unsent)
         newcomers = (try? await keeper.newcomers()) ?? []
     }
