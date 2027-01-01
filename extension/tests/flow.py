@@ -342,6 +342,36 @@ def flow(browser, server, site):
       await press("‹ Back"); await says("Shops 2");""")
     shot(popup, "15-deleted")
 
+    step("keep its place while organising")
+    ui(popup, """const ext = globalThis.browser ?? chrome;
+      const ask = async (command, args) => { const { value, error } = await ext.runtime.sendMessage({ command, ...args }); if (error) throw new Error(error); return value; };
+      const ids = [];
+      for (let i = 10; i < 50; i++) ids.push(await ask("save", { item: { title: `Row ${i}`, username: "", password: "", notes: "", associations: [], totp: [], passkeys: [] } }));
+      await press("Organise");
+      const find = (name) => [...document.querySelectorAll("label.check")].find((l) => l.innerText.startsWith(name));
+      const row = (name) => wait(() => find(name), name);
+      const top = async (name) => (await row(name)).getBoundingClientRect().top;
+      const same = (a, b, what) => { if (Math.abs(a - b) > 2) throw new Error(`${what}: ${a} became ${b}`); };
+      const shops = () => { const p = document.querySelector('[aria-label="Folder"]'); p.value = [...p.options].find((o) => o.text === "Shops").value; p.onchange(); };
+      (await row("Row 30")).scrollIntoView({ block: "center" });
+      const [above, place] = [await top("Row 29"), await top("Row 30")];
+      (await row("Row 30")).querySelector("input").click(); shops(); await press("Move"); await says("Moved 1");
+      same(above, await top("Row 29"), "the row above"); same(place, await top("Row 31"), "the next row");
+      if (document.activeElement !== find("Row 31").querySelector("input")) throw new Error("the next isn't ready to tick");
+
+      // Thinking better of deleting, then doing it.
+      find("Row 31").querySelector("input").click(); await press("Delete"); await says("This can't be undone"); await press("Keep it"); await row("Row 31");
+      same(place, await top("Row 31"), "after keeping it");
+      if (!find("Row 31").querySelector("input").checked) throw new Error("its tick went");
+      await press("Delete"); await says("This can't be undone"); await press("Delete"); await row("Row 32");
+      same(place, await top("Row 32"), "after deleting");
+
+      const search = document.querySelector("[type=search]"); search.value = "row 4"; search.oninput();
+      document.querySelector(".toast")?.remove(); find("Row 40").querySelector("input").click(); shops(); await press("Move"); await says("Moved 1");
+      if (document.querySelector("[type=search]").value !== "row 4" || !find("Row 20").hidden || find("Row 41").hidden) throw new Error("the search went");
+      await ask("delete", { ids: ids.filter((_, i) => i !== 21) });
+      await press("‹ Back"); await says("Shops 2");""")
+
     step("remove it, and add it back with the kit")
     ui(popup, "await press('Settings'); await press('Remove from this browser'); await says('Your account and other devices'); type('password', args[0]); await press('Remove');", PASSWORD)
     left = "const ext = globalThis.browser ?? chrome; return JSON.stringify([(await ext.storage.local.get()).profile ?? null, (await ext.storage.session.get()).session ?? null])"

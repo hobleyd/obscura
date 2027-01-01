@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -414,15 +415,28 @@ private fun OrganiseScreen(model: Model, back: () -> Unit) {
     var chosen by remember { mutableStateOf(emptySet<String>()) }
     var folder by remember { mutableStateOf("") }
     var deleting by remember { mutableStateOf(false) }
+    val list = rememberLazyListState()
     LaunchedEffect(search, model.rows) {
-        try { rows = model.keeper.list(search = search) } catch (_: Problem) { }
+        try {
+            val new = model.keeper.list(search = search)
+            // Left alone, the list follows its top row, even into another folder.
+            // Hold still the first one that's staying where it is.
+            val before = rows.associate { it.id to it.folder }
+            val staying = new.filter { before[it.id] == it.folder }.map { it.id }.toSet()
+            val still = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key in staying }
+            rows = new
+            if (still != null) {
+                val keys = byFolder(new).flatMap { (name, inside) -> listOf("folder $name") + inside.map { it.id } }
+                list.requestScrollToItem(keys.indexOf(still.key), -still.offset)
+            }
+        } catch (_: Problem) { }
         // Nothing that can't be seen is moved.
         chosen = chosen intersect rows.map { it.id }.toSet()
     }
     Screen("Organise", back, scrolls = false) {
         Wrong(doing.problem)
         Field("Search", search, { search = it })
-        LazyColumn(Modifier.weight(1f)) {
+        LazyColumn(Modifier.weight(1f), list) {
             byFolder(rows).forEach { (name, inside) ->
                 item("folder $name") { Heading(name.ifEmpty { "No folder" }) }
                 items(inside, { it.id }) { row ->

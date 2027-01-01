@@ -259,8 +259,8 @@ async function folderField(current = "") {
   };
 }
 
-/// Many at once.
-async function organise() {
+/// Many at once. `spot` is where the person was before this was drawn again.
+async function organise(spot) {
   const { rows } = await send("list", { search: "" });
   const folder = await folderField();
   const groups = byFolder(rows);
@@ -270,7 +270,7 @@ async function organise() {
     const mine = inside.map((row) => {
       const box = h("input", { type: "checkbox", value: row.id });
       const text = `${row.title} ${row.username} ${row.folder}`.toLowerCase();
-      return { box, text, name: row.title || "Untitled", line: h("label.check", box, h("span", row.title || "Untitled", " ", h("span.quiet.small", row.username))) };
+      return { id: row.id, box, text, name: row.title || "Untitled", line: h("label.check", box, h("span", row.title || "Untitled", " ", h("span.quiet.small", row.username))) };
     });
     boxes.push(...mine);
     const all = h("input", { type: "checkbox", ariaLabel: `All in ${name}` });
@@ -294,6 +294,16 @@ async function organise() {
       }
     },
   });
+  // What to hold still: the first row in view that isn't about to go. The next
+  // one down takes the place of the one that went.
+  const here = () => {
+    const top = Math.max(0, main.querySelector("section").getBoundingClientRect().top);
+    const showing = boxes.filter(({ line }) => !line.hidden);
+    const staying = showing.filter(({ box }) => !box.checked);
+    const still = staying.find(({ line }) => line.getBoundingClientRect().top >= top) ?? staying.at(-1);
+    const next = showing.slice(showing.findLastIndex(({ box }) => box.checked) + 1)[0];
+    return { search: search.value, still: still?.id, top: still?.line.getBoundingClientRect().top, next: next?.id };
+  };
   const ticked = () => {
     const ids = boxes.filter(({ box }) => box.checked).map(({ box }) => box.value);
     if (!ids.length) throw new Error("Tick at least one.");
@@ -311,18 +321,29 @@ async function organise() {
       folder.parts,
       action("button.main", "Move", async () => {
         const ids = ticked();
+        const spot = here();
         await send("file", { ids, folder: folder.value });
-        await organise();
+        await organise(spot);
         toast(`Moved ${ids.length}`);
       }),
       " ",
       action("button.danger", "Delete", () => {
         const ids = ticked();
+        const spot = here();
         const names = boxes.filter(({ box }) => box.checked).map(({ name }) => name).join(", ");
-        remove(ids, ids.length > 1 ? `these ${ids.length}: ${names}` : names, organise, organise);
+        remove(ids, ids.length > 1 ? `these ${ids.length}: ${names}` : names, () => organise({ ...spot, ticked: ids }), () => organise(spot));
       }),
     ),
   );
+  if (!spot) return;
+  search.value = spot.search;
+  search.oninput();
+  for (const { id, box } of boxes) box.checked = Boolean(spot.ticked?.includes(id));
+  const row = (id) => boxes.find((b) => b.id === id);
+  row(spot.next)?.box.focus({ preventScroll: true });
+  const moved = (row(spot.still)?.line.getBoundingClientRect().top ?? 0) - (spot.top ?? 0);
+  // The popup scrolls inside itself, a tab as a whole.
+  if (row(spot.still)) (inTab ? document.scrollingElement : main.querySelector("section")).scrollTop += moved;
 }
 
 function renameFolder(name) {
@@ -332,7 +353,7 @@ function renameFolder(name) {
   };
   show(
     "Rename folder",
-    organise,
+    () => organise(),
     null,
     form([field("Name", { name: "to", value: name, required: true, autofocus: true })], "Rename", ({ to }) => rename(to)),
     h("p.quiet", "If there's a folder with that name already, the two become one."),
