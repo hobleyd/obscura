@@ -2,7 +2,7 @@
 // outlives a popup (setting up, importing), and the web app.
 
 import { inTab, onChange, open, page, view, web } from "./host.js";
-import { action, field, form, h, password, send, toast } from "./ui.js";
+import { action, field, form, h, password, pencil, send, toast } from "./ui.js";
 
 document.body.className = inTab ? "tab" : "popup";
 const main = document.querySelector("main");
@@ -278,7 +278,10 @@ async function organise(spot) {
     all.onchange = () => mine.forEach(({ box, line }) => line.hidden || (box.checked = all.checked));
     return h(
       "div",
-      h("div.group", h("label.check", all, h("strong", name)), name !== LOOSE && h("button.plain", { type: "button", onclick: () => renameFolder(name) }, "Rename")),
+      h("div.group", h("label.check", all, h("strong", name)), name !== LOOSE && pencil(`Rename ${name}`, () => {
+        const spot = { ...here(), ticked: boxes.filter(({ box }) => box.checked).map(({ id }) => id) };
+        renameFolder(name, () => organise(spot));
+      })),
       mine.map(({ line }) => line),
     );
   });
@@ -342,18 +345,21 @@ async function organise(spot) {
   const row = (id) => boxes.find((b) => b.id === id);
   row(spot.next)?.box.focus({ preventScroll: true });
   const moved = (row(spot.still)?.line.getBoundingClientRect().top ?? 0) - (spot.top ?? 0);
-  // The popup scrolls inside itself, a tab as a whole.
-  if (row(spot.still)) (inTab ? document.scrollingElement : main.querySelector("section")).scrollTop += moved;
+  if (row(spot.still)) scroller().scrollTop += moved;
 }
 
-function renameFolder(name) {
+// The popup scrolls inside itself, a tab as a whole.
+const scroller = () => (inTab ? document.scrollingElement : main.querySelector("section"));
+
+/// `back` is given the new name, if there is one.
+function renameFolder(name, back) {
   const rename = async (to) => {
     await send("renameFolder", { from: name, to });
-    await organise();
+    await back(to);
   };
   show(
     "Rename folder",
-    () => organise(),
+    () => back(),
     null,
     form([field("Name", { name: "to", value: name, required: true, autofocus: true })], "Rename", ({ to }) => rename(to)),
     h("p.quiet", "If there's a folder with that name already, the two become one."),
@@ -388,7 +394,16 @@ async function home() {
       // A search shows what it found, wherever it is.
       if (search.value || (groups.length === 1 && groups[0][0] === LOOSE)) return h("ul.list", rows.map(line));
       return h("div", groups.map(([name, inside]) => {
-        const box = h("details", h("summary", h("strong", name), h("span.quiet", ` ${inside.length}`)), h("ul.list", inside.map(line)));
+        const rename = () => {
+          const at = scroller().scrollTop;
+          renameFolder(name, async (to) => {
+            if (to && opened.delete(name)) opened.add(to.trim().replace(/\s+/g, " "));
+            await home();
+            scroller().scrollTop = at;
+          });
+        };
+        const title = h("summary", h("strong", name), h("span.quiet", ` ${inside.length}`), name !== LOOSE && pencil(`Rename ${name}`, rename));
+        const box = h("details", title, h("ul.list", inside.map(line)));
         box.open = opened.has(name);
         box.ontoggle = () => (box.open ? opened.add(name) : opened.delete(name));
         return box;

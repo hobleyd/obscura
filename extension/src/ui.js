@@ -82,25 +82,30 @@ export function field(label, props) {
   return h("label", label, h("span.secret", input, eye(input)));
 }
 
+/// Lines in a 24 by 24 box.
+function icon(...shapes) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of shapes) {
+    const path = document.createElementNS(svg.namespaceURI, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  return svg;
+}
+
+export const pencil = (name, onclick) =>
+  h("button.plain.icon", { type: "button", title: name, ariaLabel: name, onclick }, icon("M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1z", "M14.5 6.5l3 3"));
+
 /// Shows what's typed in a password box, until pressed again.
 function eye(input) {
-  const draw = (...shapes) => {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("aria-hidden", "true");
-    for (const d of shapes) {
-      const path = document.createElementNS(svg.namespaceURI, "path");
-      path.setAttribute("d", d);
-      svg.append(path);
-    }
-    return svg;
-  };
   const open = ["M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z", "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"];
-  const button = h("button.plain.eye", { type: "button" });
+  const button = h("button.plain.icon.eye", { type: "button" });
   const set = (shown) => {
     input.type = shown ? "text" : "password";
     button.title = button.ariaLabel = shown ? "Hide password" : "Show password";
-    button.replaceChildren(draw(...open, ...(shown ? ["M4 4l16 16"] : [])));
+    button.replaceChildren(icon(...open, ...(shown ? ["M4 4l16 16"] : [])));
   };
   button.onclick = () => {
     const { selectionStart, selectionEnd } = input;

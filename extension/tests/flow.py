@@ -330,6 +330,21 @@ def flow(browser, server, site):
       await button("Remove this folder"); type("to", "Shops"); await press("Rename"); await says("Shops"); await press("‹ Back"); await says("Shops 2");
       const search = document.querySelector("[type=search]"); search.value = "shops"; search.oninput(); await wait(() => !document.querySelector("details") && document.querySelectorAll(".list li").length === 2, "both found by folder");""")
 
+    step("rename a folder from its title")
+    ui(popup, """const search = document.querySelector("[type=search]"); search.value = ""; search.oninput();
+      const folder = (name) => wait(() => [...document.querySelectorAll("details")].find((d) => d.innerText.startsWith(name)), name);
+      const pen = async (name) => (await wait(() => document.querySelector(`summary [aria-label="Rename ${name}"]`), `pencil for ${name}`)).click();
+      const was = (await folder("Work 1")).open;
+      await pen("Work"); await button("Remove this folder"); await press("‹ Back");
+      if ((await folder("Work 1")).open !== was) throw new Error("the pencil opened or closed it");
+      if (!was) (await folder("Work 1")).querySelector("summary").click();
+      await wait(() => document.querySelector("details[open] [aria-label='Rename Work']"), "it open"); await new Promise((r) => setTimeout(r, 200));
+      await pen("Work"); await button("Remove this folder"); type("to", "  The  office "); await press("Rename");
+      if (!(await folder("The office 1")).open) throw new Error("it closed");
+      if (document.querySelector("[aria-label='Rename No folder']")) throw new Error("no folder isn't one");""")
+    shot(popup, "15-renamed")
+    ui(popup, """document.querySelector("summary [aria-label='Rename The office']").click(); await button("Remove this folder"); type("to", "Work"); await press("Rename"); await says("Work 1");""")
+
     step("delete items")
     ui(popup, """const search = document.querySelector("[type=search]"); search.value = ""; search.oninput();
       const make = async (name) => { await press("Add"); await button("Generate"); type("title", name); await press("Save"); await button("Edit"); };
