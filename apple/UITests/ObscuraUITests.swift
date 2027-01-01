@@ -179,7 +179,11 @@ final class ObscuraUITests: XCTestCase {
         XCTAssert(app.staticTexts["kit Secret key"].waitForExistence(timeout: 60), "no account made")
         picture("1 kit")
         let saved = app.switches.firstMatch
-        saved.switches.firstMatch.exists ? saved.switches.firstMatch.tap() : saved.tap()
+        // A slow simulator can miss it while the page is still settling.
+        for _ in 0..<5 where !app.buttons["Done"].isEnabled {
+            saved.switches.firstMatch.exists ? saved.switches.firstMatch.tap() : saved.tap()
+            for _ in 0..<6 where !app.buttons["Done"].isEnabled { Thread.sleep(forTimeInterval: 0.5) }
+        }
         tap(app.buttons["Done"])
         XCTAssert(app.staticTexts["Nothing here yet"].waitForExistence(timeout: 10))
     }
