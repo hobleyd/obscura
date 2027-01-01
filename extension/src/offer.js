@@ -7,7 +7,7 @@
   const SVG = "http://www.w3.org/2000/svg";
 
   const icons = new Map(); // a box's { host, button, card, gap }
-  let offered = null; // what background.js last said
+  let offered = null; // what background.js last said: "locked" only in Safari, where the app can be asked to unlock
   let mine = null; // the login made here, so that another try changes that one
   let given = null; // what was last typed
   let saving = false; // when the answer to "ask" is about to change
@@ -22,6 +22,7 @@
       end();
     }
     if (!answer) throw new Error("Obscura isn't responding. Try reloading this page.");
+    if (answer.error === "locked") again(); // since it last said
     if (answer.error) throw new Error(answer.error === "locked" ? "Obscura is locked." : answer.error[0].toUpperCase() + answer.error.slice(1));
     return answer.value;
   }
@@ -46,6 +47,14 @@
   // short for a password wants a PIN.
   const suits = (el) => (el.type === "password" || (icons.has(el) && el.type === "text")) && !(el.maxLength >= 0 && el.maxLength < 8) && !/one-time-code|cc-/i.test(marks(el)) && shown(el);
 
+  // For a new password, as far as the page shows. While it's locked there's no
+  // knowing whether a login is saved, so only these get an icon.
+  const fresh = (el) => {
+    if (/new-password/i.test(marks(el))) return true;
+    const near = [...document.querySelectorAll("input")].filter((other) => other.form === el.form && home(other) === home(el) && suits(other));
+    return near.length > 1 && !near.some((other) => /current-password/i.test(marks(other)));
+  };
+
   function look() {
     if (over) return;
     for (const box of icons.keys()) if (!box.isConnected || !suits(box)) drop(box);
@@ -62,6 +71,10 @@
     if (offered === null) return ask();
     if (!offered) return [...icons.keys()].forEach(drop);
     for (const box of boxes) {
+      if (offered === "locked" && !fresh(box)) {
+        drop(box);
+        continue;
+      }
       if (!icons.has(box)) icons.set(box, draw(box));
       place(box);
     }
@@ -232,6 +245,10 @@
   async function open(box, icon) {
     for (const other of icons.values()) close(other);
     try {
+      if (offered === "locked") {
+        show(icon, quiet("Unlock Obscura, then come back here."));
+        return await send("wake");
+      }
       const boxes = together(box);
       const limits = boxes.map((el) => el.maxLength).filter((n) => n >= 0);
       const made = await send("make", limits.length ? { most: Math.min(...limits) } : {});
@@ -311,6 +328,8 @@
     if (message?.offer === "changed") again();
   });
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && again());
+  // Back from unlocking the app, which has no way to say so.
+  addEventListener("focus", (event) => event.target === window && offered === "locked" && again());
 
   // Only until there's a password box: then the timer takes over.
   let due = null;

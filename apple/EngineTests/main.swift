@@ -188,6 +188,66 @@ await app.sync()
 try await app.delete([spare])
 try await check(app.list(search: "spare").isEmpty, app.unsent == 1, what: "deleted")
 await app.sync()
+
+// New passwords for pages: only where there are none, and nothing that's saved.
+let offers = Offers(keeper: app)
+func offer(_ kind: String, _ site: String, _ more: [String: JSON] = [:]) async -> JSON {
+    await offers.answer(.object(more.merging(["offer": .string(kind), "site": .string(site)]) { $1 })).answer
+}
+let (shop, cafe) = ("https://www.shop.example", "https://cafe.example:8443")
+let first = await offer("ask", shop)
+check(first["value"]?["offer"] == .bool(true), what: "nothing saved there yet: \(first)")
+let choice = await offer("make", shop, ["most": .int(12)])
+check(choice["value"]?["password"]?.text.count == 12, choice["value"]?["phrase"] == .null, what: "within the page's limit: \(choice)")
+let kept = await offer("use", shop, ["password": .string("made-in-safari"), "username": .string("me")])
+let shopId = kept["value"]?["id"]?.text ?? ""
+let shopItem = try await app.item(shopId)
+check(shopItem.title == "shop.example", shopItem.username == "me", shopItem.password == "made-in-safari", what: "saved: \(kept)")
+let (then, ours) = (await offer("ask", shop), await offer("ask", shop, ["id": .string(shopId)]))
+check(then["value"]?["offer"] == .bool(false), ours["value"]?["offer"] == .bool(true), what: "only the page that made it may go on")
+_ = await offer("use", shop, ["id": .string(shopId), "password": .string("another-in-safari")])
+_ = await offer("named", shop, ["id": .string(shopId), "username": .string("you")])
+let after = try await app.item(shopId)
+check(after.password == "another-in-safari", after.username == "you", what: "changed its mind")
+for (why, answer) in [
+    ("a second login for a site", await offer("use", shop, ["password": .string("sneaky-password")])),
+    ("a login of someone else's", await offer("use", shop, ["id": .string(id), "password": .string("sneaky-password")])),
+    ("a place that isn't a site", await offer("use", "file:///etc", ["password": .string("sneaky-password")])),
+    ("a short one", await offer("use", cafe, ["password": .string("short")])),
+    ("anything else", await offer("get", shop, ["id": .string(id)])),
+] { check(answer["value"] == nil && answer["error"] != nil, what: "\(why) is refused: \(answer)") }
+_ = await offer("named", cafe, ["id": .string(shopId), "username": .string("sneaky")])
+await offers.forget()
+_ = await offer("named", shop, ["id": .string(shopId), "username": .string("sneaky")])
+try await check(app.item(shopId).username == "you", what: "not from another site, nor after locking")
+let shut = Offers(keeper: Keeper(folder: phone, secrets: keychain))
+let (asked, pressed) = (await shut.answer(.object(["offer": .string("ask")])).answer, await shut.answer(.object(["offer": .string("make")])).answer)
+check(asked["value"]?["offer"]?.text == "locked", pressed["error"]?.text == "locked", what: "locked")
+print("made passwords for pages")
+
+#if os(macOS)
+// The way from Safari to the app.
+import CryptoKit
+let key = SymmetricKey(size: .bits256)
+let hall = URL(fileURLWithPath: "/tmp/obscura-door-\(getpid())")
+try FileManager.default.createDirectory(at: hall, withIntermediateDirectories: true)
+func knock(_ text: String, _ key: SymmetricKey) -> String? {
+    (try? Door.ask(Data(text.utf8), in: hall, key: key, seconds: 3)).map { String(decoding: $0, as: UTF8.self) }
+}
+check(knock("anyone?", key) == nil, what: "no one's in")
+let porter = try DoorKeeper(in: hall, key: key) { Data("heard ".utf8) + $0 }
+check(knock("hello", key) == "heard hello", what: "an answer")
+check(knock("hello", SymmetricKey(size: .bits256)) == nil, what: "not to someone without the key")
+let big = String(repeating: "x", count: Door.limit)
+check(knock(big, key) == nil && knock("still there?", key) == "heard still there?", what: "too much is refused, and does no harm")
+let forged = Door.note(Data("yes".utf8), nonce: Data(count: 32), from: .asker, key: key)
+check((try? Door.read(JSONEncoder().encode(forged), from: .app, key: key)) == nil, what: "a question isn't an answer")
+porter.close()
+try? FileManager.default.removeItem(at: hall)
+print("heard from Safari")
+#endif
+
+await app.sync()
 _ = try await app.save(nil, item("Later"))
 
 // Several at once, as when the app is opened while a sync is under way.

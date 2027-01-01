@@ -8,8 +8,10 @@ OUT=target/swift
 cargo build --quiet --locked -p obscura-server
 cp "$OUT/ObscuraCoreFFI.modulemap" "$OUT/module.modulemap"
 [ "$(uname)" = Darwin ] || sed -i '/use "/d' "$OUT/module.modulemap"
+SOURCES=(apple/Shared/{Models,Server,Keeper,Offers}.swift apple/EngineTests/main.swift)
+[ "$(uname)" != Darwin ] || SOURCES+=(apple/Door/Door.swift)
 swiftc -swift-version 6 -module-name Engine -o "$OUT/engine-tests" -I "$OUT" \
-  "$OUT/ObscuraCore.swift" apple/Shared/{Models,Server,Keeper}.swift apple/EngineTests/main.swift \
+  "$OUT/ObscuraCore.swift" "${SOURCES[@]}" \
   -L target/debug -lobscura_ffi -Xlinker -rpath -Xlinker "$PWD/target/debug"
 
 DIR=$(mktemp -d)

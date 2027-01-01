@@ -24,5 +24,6 @@ for target in $TARGETS; do
   LIBS+=(-library "target/$target/release/libobscura_ffi.a" -headers "$OUT/headers")
 done
 xcodebuild -create-xcframework "${LIBS[@]}" -output "$OUT/ObscuraCoreFFI.xcframework"
+./scripts/build-safari.sh "$OUT/Safari"
 (cd apple && xcodegen generate --quiet)
 echo "Now open apple/Obscura.xcodeproj, or see the README to install from here."

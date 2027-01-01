@@ -1,6 +1,9 @@
 import AuthenticationServices
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(macOS)
+import SafariServices
+#endif
 
 struct SettingsView: View {
     @Environment(Model.self) private var model
@@ -29,6 +32,15 @@ struct SettingsView: View {
             } footer: {
                 Text("Lets Obscura fill passwords, codes and passkeys in Safari and apps. \(systemName) keeps a list of your usernames and the sites they're for, so it can suggest them.")
             }
+            #if os(macOS)
+            Section {
+                Button("Safari extension settings") {
+                    Task { try? await SFSafariApplication.showPreferencesForExtension(withIdentifier: Bundle.main.bundleIdentifier! + ".safari") }
+                }
+            } footer: {
+                Text("Turn on Obscura there for an icon in password boxes that makes a new password and saves it, on sites that have none saved.")
+            }
+            #endif
             Section {
                 NavigationLink("Import from Bitwarden or 2FAS", value: Page.importing)
                 NavigationLink("How new passwords are made", value: Page.recipe)

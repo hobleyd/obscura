@@ -299,6 +299,22 @@ holds, with Touch ID for Face ID, except:
 - **Other programs** running as the same person are kept out by the app's
   sandbox, hardened runtime and signature, but one that can record the screen or
   the keyboard sees what the person does.
+- **The Safari extension** is only the icon that makes new passwords, as in the
+  other browsers: AutoFill does the filling, and its own windows are macOS's. It
+  never has the vault, a key to it or a login from it. It passes on which site is
+  asking, and the app decides, makes and saves.
+  - They talk over a socket in a folder that macOS keeps for the two of them. Each
+    message carries an HMAC-SHA-256 under a key that the app makes each time it
+    starts and macOS gives only to the two of them, and an answer repeats its
+    question's random number. So another program can't ask, or answer.
+  - Neither that folder nor that key's place in the keychain is the vault's, and
+    the extension can't open the vault's.
+  - While the app is locked or closed, it can't tell whether a site has a login.
+    The icon then shows only in boxes for a new password, and pressing it opens
+    the app to unlock. So a page that shows such a box can tell that Obscura is
+    installed.
+  - A page that broke out into the extension's side of its process could do what
+    it could in the other browsers, and bring the app forward.
 - **The tests** use a build without the keychain or AutoFill, which keeps the
   secret key in memory. It's made only by `scripts/test-mac.sh`.
 

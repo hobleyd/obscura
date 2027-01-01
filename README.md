@@ -110,8 +110,10 @@ xcodebuild -project apple/Obscura.xcodeproj -scheme ObscuraMac -configuration Re
 ditto target/xcode-mac/Build/Products/Release/Obscura.app /Applications/Obscura.app
 ```
 
-Quit Obscura before installing over it; its data is kept. Then turn on AutoFill
-in the app's settings. `scripts/test-mac.sh` tests the app, without AutoFill.
+Quit Obscura before installing over it; its data is kept. Then, in the app's
+settings, turn on AutoFill, and in Safari's, the extension that puts an icon in
+password boxes to make new ones. `scripts/test-mac.sh` tests the app, without
+either, and `extension/tests/safari.py` the extension's half in Firefox.
 
 ## Android app
 

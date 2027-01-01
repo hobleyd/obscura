@@ -72,7 +72,7 @@ jobs:
       - run: ./scripts/build-web.sh
       - run: cargo build --locked -p obscura-server
       # The runner has all three.
-      - run: /usr/bin/python3 extension/tests/flow.py firefox && /usr/bin/python3 web/test.py firefox
+      - run: /usr/bin/python3 extension/tests/flow.py firefox && /usr/bin/python3 extension/tests/safari.py && /usr/bin/python3 web/test.py firefox
       - run: /usr/bin/python3 extension/tests/flow.py chrome && /usr/bin/python3 web/test.py chrome
       - run: /usr/bin/python3 extension/tests/flow.py edge && /usr/bin/python3 web/test.py edge
         env:

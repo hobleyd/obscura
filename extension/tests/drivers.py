@@ -45,7 +45,7 @@ class Firefox:
     UUID = "5f3b7f0e-52a4-4a0c-9d3c-0b5cf8a7e001"
     base = f"moz-extension://{UUID}/"
 
-    def __init__(self):
+    def __init__(self, extension=ROOT / "target/extension/firefox"):
         # Under the checkout, since a snap's Firefox can't see /tmp or dot-folders.
         self.profile = ROOT / "target" / f"test-profile-{os.getpid()}"
         self.profile.mkdir(parents=True)
@@ -71,7 +71,7 @@ class Firefox:
         self._read()
         self.last = 0
         self.send("WebDriver:NewSession", {"capabilities": {"alwaysMatch": {"timeouts": {"script": 30000}}}})
-        self.send("Addon:Install", {"path": str(ROOT / "target/extension/firefox"), "temporary": True})
+        self.send("Addon:Install", {"path": str(extension), "temporary": True})
 
     @staticmethod
     def _connect(port):

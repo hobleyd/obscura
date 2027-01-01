@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Obscura",
+  "description": "An icon in password boxes that makes new passwords and saves them in Obscura.",
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "permissions": ["nativeMessaging", "scripting"],
+  "host_permissions": ["https://*/*", "http://*/*"],
+  "background": { "scripts": ["safari.js"], "type": "module", "persistent": false },
+  "content_scripts": [{ "matches": ["https://*/*", "http://*/*"], "js": ["offer.js"], "run_at": "document_idle", "all_frames": true }],
+  "content_security_policy": { "extension_pages": "default-src 'none'; script-src 'self'; base-uri 'none'" }
+}

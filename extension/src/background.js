@@ -5,6 +5,7 @@
 import { commands, keep, lock, need, now, onVault, ready, run, started, sync, tick, touch, troubled, vault } from "./core.js";
 import { generate, may_use, website } from "./wasm/obscura.js";
 import { fillCode, fillLogin, survey } from "./fill.js";
+import { asking, typedName } from "./sender.js";
 
 const ext = globalThis.browser ?? globalThis.chrome;
 
@@ -244,18 +245,6 @@ const saved = (site) => JSON.parse(vault.list(site, "")).some((row) => row.match
 /// The logins made this way since the browser started, and for which site: the
 /// only ones a page can change.
 const made = async () => (await ext.storage.session.get("made")).made ?? {};
-
-/// The site asking, in the browser's words. None for someone else's page inside
-/// another.
-function asking({ frameId, origin, tab, url }) {
-  const site = origin ?? new URL(url).origin;
-  return /^https?:/.test(site) && (frameId === 0 || new URL(tab.url).origin === site) ? site : null;
-}
-
-async function typedName({ tab, frameId }, site) {
-  const [{ result }] = await inPage(tab.id, survey, [true], [frameId]);
-  return result?.origin === site ? result.typed.username.slice(0, 300) : "";
-}
 
 const offers = {
   async ask(site, { id }) {

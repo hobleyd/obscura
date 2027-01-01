@@ -98,8 +98,10 @@ targets:
         excludes: [Assets.xcassets, ObscuraApp.swift, HomeView.swift]
       - path: Mac
         excludes: ["*.entitlements"]
+      - path: Door
     dependencies:
       - target: ObscuraMacAutoFill
+      - target: ObscuraMacSafari
     settings:
       PRODUCT_NAME: Obscura
       PRODUCT_BUNDLE_IDENTIFIER: $(OBSCURA_ID)
@@ -114,6 +116,7 @@ targets:
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         LSApplicationCategoryType: public.app-category.utilities
         ObscuraGroup: $(DEVELOPMENT_TEAM).$(OBSCURA_ID)
+        ObscuraDoor: $(DEVELOPMENT_TEAM).$(OBSCURA_ID).door
         NSLocalNetworkUsageDescription: Syncs with your Obscura server when it's on your own network.
         NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
   ObscuraMacAutoFill:
@@ -128,6 +131,38 @@ targets:
       properties:
         <<: *mac
         NSExtension: *extension
+  # The icon in Safari's password boxes. It asks the app, and has none of its
+  # code, keys or files.
+  ObscuraMacSafari:
+    platform: macOS
+    type: app-extension
+    sources:
+      - path: Safari
+      - path: Door
+      - { path: Generated/Safari/manifest.json, buildPhase: resources }
+      - { path: Generated/Safari/safari.js, buildPhase: resources }
+      - { path: Generated/Safari/sender.js, buildPhase: resources }
+      - { path: Generated/Safari/fill.js, buildPhase: resources }
+      - { path: Generated/Safari/offer.js, buildPhase: resources }
+      - { path: Generated/Safari/icons, type: folder, buildPhase: resources }
+    dependencies:
+      - sdk: SafariServices.framework
+    settings:
+      ARCHS: arm64
+      ENABLE_HARDENED_RUNTIME: YES
+      PRODUCT_BUNDLE_IDENTIFIER: $(OBSCURA_ID).safari
+      CODE_SIGN_ENTITLEMENTS: Mac/Safari$(OBSCURA_SUFFIX).entitlements
+    info:
+      path: Generated/MacSafari-Info.plist
+      properties:
+        CFBundleDisplayName: Obscura
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        ObscuraDoor: $(DEVELOPMENT_TEAM).$(OBSCURA_ID).door
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.Safari.web-extension
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SafariWebExtensionHandler
   ObscuraMacUITests:
     platform: macOS
     type: bundle.ui-testing

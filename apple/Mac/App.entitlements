@@ -6,8 +6,8 @@
 	<key>com.apple.security.network.client</key><true/>
 	<key>com.apple.security.files.user-selected.read-only</key><true/>
 	<key>com.apple.security.print</key><true/>
-	<key>com.apple.security.application-groups</key><array><string>$(DEVELOPMENT_TEAM).$(OBSCURA_ID)</string></array>
-	<key>keychain-access-groups</key><array><string>$(DEVELOPMENT_TEAM).$(OBSCURA_ID)</string></array>
+	<key>com.apple.security.application-groups</key><array><string>$(DEVELOPMENT_TEAM).$(OBSCURA_ID)</string><string>$(DEVELOPMENT_TEAM).$(OBSCURA_ID).door</string></array>
+	<key>keychain-access-groups</key><array><string>$(DEVELOPMENT_TEAM).$(OBSCURA_ID)</string><string>$(DEVELOPMENT_TEAM).$(OBSCURA_ID).door</string></array>
 	<key>com.apple.developer.authentication-services.autofill-credential-provider</key><true/>
 </dict>
 </plist>

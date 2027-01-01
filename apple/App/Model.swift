@@ -47,6 +47,9 @@ final class Model {
     /// Where they chose to go from an edit that isn't saved.
     var wanted: Page?
     private var watching = false
+    private var safari: SafariDoor?
+    /// By `Moment.running`.
+    private var used = 0.0
 
     /// A Mac app is never stopped, so this is for one left open.
     static let grace = 5 * 60
@@ -70,6 +73,9 @@ final class Model {
         stage = .ready
         await reload()
         keepSynced()
+        #if os(macOS)
+        safari?.opened()
+        #endif
     }
 
     func created(_ kit: Kit) { stage = .kit(kit) }
@@ -86,12 +92,18 @@ final class Model {
         // What someone was typing is worth keeping; it's under the lock screen.
         if case .edit = path.last {} else { path = [] }
         await keeper.lock()
+        #if os(macOS)
+        await safari?.locked()
+        #endif
     }
 
     func forgotten() async {
         syncing?.cancel()
         await Suggestions.clear()
         (unlocked, rows, path, stage) = (false, [], [], .new)
+        #if os(macOS)
+        safari?.mark()
+        #endif
     }
 
     #if os(macOS)
@@ -122,7 +134,11 @@ final class Model {
         }
         on(here, NSApplication.willTerminateNotification) { _ in Clipboard.clear() }
 
-        var used = Moment.now.running
+        #if !OBSCURA_TEST
+        safari = SafariDoor(model: self)
+        #endif
+
+        used = Moment.now.running
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(5))
             let now = Moment.now.running
@@ -137,6 +153,9 @@ final class Model {
             MainActor.assumeIsolated { if let self { act(self) } }
         }
     }
+
+    /// Used from Safari, which `watch` can't see.
+    func touch() { used = Moment.now.running }
 
     private func leave() {
         guard unlocked else { return }
