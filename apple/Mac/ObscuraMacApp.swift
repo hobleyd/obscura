@@ -101,6 +101,8 @@ struct MainView: View {
 
 struct SidebarView: View {
     @Environment(Model.self) private var model
+    /// The folders showing what's in them; "" is for what's in none.
+    @State private var open: Set<String> = []
 
     var body: some View {
         @Bindable var model = model
@@ -109,24 +111,13 @@ struct SidebarView: View {
             ForEach(model.newcomers) { NewcomerRow(device: $0) }
             if model.search.isEmpty {
                 let folders = model.folders
-                ForEach(folders, id: \.name) { folder in
-                    Section {
-                        ForEach(folder.rows) { RowLabel(row: $0) }
-                    } header: {
-                        HStack {
-                            Text(folder.name)
-                            Spacer()
-                            Button("Change \(folder.name)", systemImage: "ellipsis.circle") { model.go(.folder(folder.name)) }
-                                .labelStyle(.iconOnly).buttonStyle(.borderless)
-                        }
-                        .contentShape(.rect)
-                        .contextMenu { Button("Rename or remove…") { model.go(.folder(folder.name)) } }
-                        // A sidebar reads a heading out as one thing, without its button.
-                        .accessibilityAction(named: "Rename or remove") { model.go(.folder(folder.name)) }
-                    }
-                }
                 let loose = model.rows.filter(\.folder.isEmpty)
-                if !loose.isEmpty { Section(folders.isEmpty ? "Items" : "No folder") { ForEach(loose) { RowLabel(row: $0) } } }
+                ForEach(folders, id: \.name) { category($0.name, $0.rows) }
+                if folders.isEmpty {
+                    ForEach(loose) { RowLabel(row: $0) }
+                } else if !loose.isEmpty {
+                    category("", loose)
+                }
             } else {
                 ForEach(model.rows) { RowLabel(row: $0) }
             }
@@ -145,6 +136,35 @@ struct SidebarView: View {
         .searchable(text: $model.search, placement: .sidebar)
         .task(id: model.search) { await model.reload() }
         .navigationTitle("Obscura")
+    }
+
+    /// A folder, and what's in it once it's clicked.
+    @ViewBuilder private func category(_ name: String, _ rows: [Row]) -> some View {
+        let shown = open.contains(name)
+        HStack {
+            Button {
+                withAnimation { open.formSymmetricDifference([name]) }
+            } label: {
+                HStack {
+                    Image(systemName: "chevron.right").imageScale(.small).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(shown ? 90 : 0))
+                    Text(name.isEmpty ? "No folder" : name).fontWeight(.medium)
+                    Spacer()
+                    Text(rows.count, format: .number).foregroundStyle(.secondary)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(name.isEmpty ? "No folder" : name)
+            .accessibilityValue("\(rows.count) items, \(shown ? "open" : "closed")")
+            if !name.isEmpty {
+                Button("Change \(name)", systemImage: "ellipsis.circle") { model.go(.folder(name)) }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless)
+            }
+        }
+        .contextMenu { if !name.isEmpty { Button("Rename or remove…") { model.go(.folder(name)) } } }
+        .selectionDisabled()
+        if shown { ForEach(rows) { RowLabel(row: $0).padding(.leading, 16).tag($0.id) } }
     }
 
     private var chosen: Binding<String?> {
