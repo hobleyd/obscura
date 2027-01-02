@@ -34,18 +34,34 @@ PAGES = {
     "/short": "<input name=pw type=password maxlength=12 style='width:300px'><dialog style='transform:scale(1)'><input name=inside type=password style='width:300px'></dialog>",
     "/hidden": "<form><input name=email type=email><input name=pw type=password style='opacity:0'></form>",
     "/frames": LOGIN + "<iframe width=400 height=200 src='http://127.0.0.1:%d/login'></iframe><iframe sandbox srcdoc='<input type=password>'></iframe>",
+    "/picture": "<p>here<img src='http://127.0.0.1:%d/private/picture'>",
     "/passkey": "<button id=touch>Touch</button>",
 }
 
 
 class Site(http.server.BaseHTTPRequestHandler):
+    given = []
     def do_GET(self):
+        if self.path.startswith("/private"):
+            return self.private()
         page = PAGES.get(self.path)
         self.send_response(200 if page else 404)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
         text = "<!doctype html><title>Test</title>" + (page or "")
         self.wfile.write((text % self.server.server_port if "%d" in text else text).encode())
+
+    def private(self):
+        """Asks for a login itself, as calibre does."""
+        right = base64.b64encode("me@example.com:hunter2-Ünïcode".encode()).decode()
+        given = self.headers.get("Authorization", "").removeprefix("Basic ")
+        Site.given.append((self.path, given))
+        self.send_response(200 if given == right and "never" not in self.path else 401)
+        if given != right or "never" in self.path:
+            self.send_header("WWW-Authenticate", 'Basic realm="The library", charset="UTF-8"')
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(b"<!doctype html><title>Test</title>" + (b"the books" if given == right else b"no entry"))
 
     def log_message(self, *_):
         pass
@@ -171,6 +187,8 @@ def flow(browser, server, site):
         text = "const ext = globalThis.browser ?? chrome; return await ext.action.getBadgeText({ tabId: args[0] });"
         return browser.run(popup, text, tab_of(page))
 
+    if os.environ.get("ONLY") == "signins":
+        return sign_ins(browser, ui, popup, here, elsewhere, site, shot, step)
     if os.environ.get("ONLY") == "passwords":
         return new_passwords(browser, ui, popup, here, elsewhere, visit, tab_of, shot, step)
 
@@ -207,6 +225,11 @@ def flow(browser, server, site):
     ui(popup, fill + "await says('Filled')")
     now = time.time()
     assert browser.run(page, values)[0] in (totp(now), totp(now - 30))
+    browser.close(page)
+
+    step("say when the login has no code")
+    page = visit(here + "/code")
+    ui(popup, "(await line('Imposter')).querySelector('.fill').click(); await press('Fill just this once'); await says('this login has none')")
     browser.close(page)
 
     step("fill a login and its code in one form, but no invisible box")
@@ -257,6 +280,7 @@ def flow(browser, server, site):
     browser.close(page)
 
     passkeys(browser, ui, popup, here, shot, step)
+    sign_ins(browser, ui, popup, here, elsewhere, site, shot, step)
     new_passwords(browser, ui, popup, here, elsewhere, visit, tab_of, shot, step)
 
     step("carry on after being unloaded")
@@ -721,6 +745,78 @@ def passkeys(browser, ui, popup, here, shot, step):
     ui(popup, "await press('Lock'); await button('Unlock')")
     check(ask("get", "type('password', args[0]); await press('Unlock'); await press('me@example.com');", PASSWORD))
     browser.close(page)
+    browser.goto(popup, browser.run(popup, "return location.href"))
+    ui(popup, "await says('Settings')")
+
+
+def sign_ins(browser, ui, popup, here, elsewhere, site, shot, step):
+    """Servers that ask for a login themselves, where the browser shows its own box."""
+    given = lambda path: [g for p, g in Site.given if p == path]
+    page = browser.open(here + "/login")
+    text = "return document.body.innerText"
+
+    def go(url):
+        # Not by the driver, which would wait for the page.
+        before = set(browser.pages())
+        browser.run(page, "setTimeout(() => (location.href = args[0]), 0)", url)
+        return before
+
+    def asked(before):
+        prompt = until("the prompt", lambda: set(browser.pages()) - before).pop()
+        until("the prompt's page", lambda: "prompt.html" in browser.run(prompt, "return location.href"))
+        ui(prompt, "await says('localhost')")
+        return prompt
+
+    def press(prompt, body, *args):
+        try:
+            ui(prompt, body, *args)
+        except RuntimeError as e:  # it closes as it's pressed
+            if prompt in browser.pages() and "went away" not in str(e):
+                raise
+
+    step("offer a login to a server that asks for one itself")
+    prompt = asked(go(here + "/private"))
+    ui(prompt, "await says('The library'); await button('Test site')")
+    shot(prompt, "sign-in")
+    assert given("/private") == [""], "sent before it was chosen"
+    press(prompt, "await press('Test site')")
+    until("the page", lambda: "the books" in browser.run(page, text))
+    assert len(given("/private")) == 2
+
+    step("say when it's refused, and not send it again unasked")
+    prompt = asked(go(here + "/private/never"))
+    press(prompt, "await press('Test site')")
+    until("the first to close", lambda: prompt not in browser.pages())
+    again = until("the second prompt", lambda: [p for p in browser.pages() if p not in (page, popup) and "prompt.html" in browser.run(p, "return location.href")])[0]
+    ui(again, "await says('refused that login')")
+    sent = len(given("/private/never"))
+    press(again, "await press('Cancel')")
+    until("the second to close", lambda: again not in browser.pages())
+    time.sleep(1)
+    assert len(given("/private/never")) == sent
+    browser.run(page, text)  # which the browser's own box would stop
+
+    if browser.name == "firefox":
+        step("leave it to the browser's own box")
+        prompt = asked(go(here + "/private/typed"))
+        press(prompt, "await press('Type it myself')")
+        browser.send("WebDriver:SwitchToWindow", {"handle": page})
+        until("the browser's box", lambda: browser.send("WebDriver:GetAlertText"))
+        browser.send("WebDriver:DismissAlert")
+        assert given("/private/typed") == [""]
+
+    step("unlock first if it's locked")
+    browser.goto(popup, browser.run(popup, "return location.href"))
+    ui(popup, "await press('Lock'); await button('Unlock')")
+    prompt = asked(go(here + "/private/locked"))
+    press(prompt, "type('password', args[0]); await press('Unlock'); await press('Test site')", PASSWORD)
+    until("the page", lambda: "the books" in browser.run(page, "return location.pathname === '/private/locked' && document.body.innerText || ''"))
+
+    step("not for what another site puts in its page")
+    before = go(here + "/picture")
+    until("the picture to be asked for", lambda: given("/private/picture"))
+    time.sleep(1)
+    assert set(browser.pages()) == before
     browser.goto(popup, browser.run(popup, "return location.href"))
     ui(popup, "await says('Settings')")
 

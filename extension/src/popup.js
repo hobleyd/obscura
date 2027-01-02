@@ -437,8 +437,9 @@ async function home() {
 }
 
 async function fill(id, options = {}) {
-  const { proposal, filled } = await send("fill", { tab: page, id, ...options });
+  const { proposal, filled, wanted } = await send("fill", { tab: page, id, ...options });
   if (proposal) return offer(id, proposal);
+  if (!filled && wanted) throw new Error("This page wants a one-time code, and this login has none. Edit it to add one.");
   if (!filled) throw new Error("There's nothing to fill on this page.");
   if (!inTab) window.close();
   else toast("Filled");

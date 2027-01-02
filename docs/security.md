@@ -229,6 +229,14 @@ follows in each browser.
   for a new password are skipped. On another site the person is shown its exact
   name first, and the approval covers that origin only: if the page moves on
   meanwhile, nothing is filled or added.
+- **The browser's own sign-in box.** When a server asks for a login itself (HTTP
+  authentication), the extension offers one in its own window first. It offers
+  only logins that belong to that origin by the rules above, checks again when one is
+  chosen, and sends nothing unchosen: any page of a site can ask. It stays out
+  of proxies' requests and of what one site puts in another's pages. It says when
+  the site is unencrypted, and when it refused the login; a refused login isn't
+  sent again unasked. This needs the `webRequest` and `webRequestAuthProvider`
+  permissions; nothing else about requests is read or kept.
 - **Passkeys.** `page.js` replaces `navigator.credentials` among the page's own
   scripts, so it is treated as part of the page: the origin always comes from
   the browser. Requests from a frame of another site, or a page nobody has

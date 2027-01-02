@@ -41,6 +41,7 @@ async function fill(tabId, id, shown) {
   if (!mine.is_for(id, url) && !shown) return { proposal: { ...JSON.parse(mine.propose(id, url)), origin: top } };
   const item = JSON.parse(mine.get(id));
   let filled = 0;
+  let wanted = false; // a code that the item hasn't got
   for (const { frameId, result } of await inPage(tabId, survey)) {
     if (!result || !(mine.is_for(id, result.origin) || result.origin === shown)) continue;
     // Each checks its origin again: the frame may have moved on since.
@@ -49,13 +50,14 @@ async function fill(tabId, id, shown) {
       const args = [result.origin, item.username ?? "", item.password ?? ""];
       done = (await inPage(tabId, fillLogin, args, [frameId]))[0]?.result;
     }
+    wanted ||= result.code && !item.totp?.length;
     if (result.code && item.totp?.length) {
       const [{ code }] = JSON.parse(mine.codes(id, now()));
       done = (await inPage(tabId, fillCode, [result.origin, code], [frameId]))[0]?.result || done;
     }
     if (done) filled++;
   }
-  return { filled };
+  return { filled, wanted };
 }
 
 async function shortcut(tab) {
@@ -146,10 +148,13 @@ async function passkey(port, { kind, options }) {
   if ([...asks.values()].some((ask) => ask.tab === sender.tab.id)) return { browser: true };
   if (vault && kind === "get" && !choices(site, options).length) return { browser: true };
 
+  return prompted({ port, kind, options, site, tab: sender.tab.id });
+}
+
+/// Shows prompt.html, and waits for what's chosen there.
+async function prompted(ask) {
   const id = crypto.randomUUID();
-  const done = new Promise((resolve) =>
-    asks.set(id, { port, kind, options, site, tab: sender.tab.id, resolve, window: null }),
-  );
+  const done = new Promise((resolve) => asks.set(id, { ...ask, resolve, window: null }));
   try {
     const window = await ext.windows.create({
       url: ext.runtime.getURL(`prompt.html?id=${id}`),
@@ -179,6 +184,50 @@ ext.windows.onRemoved.addListener((window) => {
   for (const [id, ask] of asks) if (ask.window === window) finish(id, { cancelled: true });
 });
 
+ext.tabs.onRemoved.addListener((tab) => {
+  for (const [id, ask] of asks) if (ask.tab === tab) finish(id, { cancelled: true });
+});
+
+// ---- the browser's own sign-in box ----
+
+// A server can ask for a login itself (HTTP authentication), and the browser
+// then shows a box that no extension can fill. This offers a login first, in
+// our window, and leaves the rest to the browser. Nothing goes without being
+// chosen: any page of a site can ask, even one its owner didn't write.
+const signIns = new Map(); // what's being asked now: a page can need it for several things at once
+const tried = new Set(); // the requests answered already, so refused if they ask again
+
+const logins = (site) => JSON.parse(vault.list(site, "")).filter((row) => row.matches === 2 && row.password);
+
+async function signIn({ url, tabId, type, isProxy, realm, requestId }) {
+  await ready();
+  const { profile } = await ext.storage.local.get("profile");
+  const site = new URL(url).origin;
+  if (!profile || isProxy || tabId < 0) return {};
+  // Only for the site the person is at or going to, not for what another puts in its pages.
+  if (type !== "main_frame" && new URL((await tabUrl(tabId)) || "about:blank").origin !== site) return {};
+  if (vault && !logins(site).length) return {};
+  const key = JSON.stringify([tabId, site, realm]);
+  const refused = tried.has(requestId);
+  if (!signIns.has(key)) {
+    const answer = prompted({ port: null, kind: "login", site, tab: tabId, realm, refused }).finally(() => signIns.delete(key));
+    signIns.set(key, answer);
+  }
+  const { login, cancelled } = await signIns.get(key);
+  if (login) tried.add(requestId);
+  return login ? { authCredentials: login } : { cancel: Boolean(cancelled) };
+}
+
+const everywhere = { urls: ["https://*/*", "http://*/*"] };
+ext.webRequest.onAuthRequired.addListener(
+  (details, answer) => {
+    signIn(details).then(answer, () => answer({}));
+  },
+  everywhere,
+  ["asyncBlocking"],
+);
+for (const over of [ext.webRequest.onCompleted, ext.webRequest.onErrorOccurred]) over.addListener(({ requestId }) => tried.delete(requestId), everywhere);
+
 async function verifiedRecently() {
   const { times } = await ext.storage.session.get("times");
   return Boolean(vault && times && now() - times.verified < VERIFIED);
@@ -189,7 +238,11 @@ const prompt = {
     const ask = asks.get(id);
     if (!ask) throw new Error("this request is over");
     const { kind, options, site } = ask;
-    const about = { kind, site, user: options.userName, locked: !vault };
+    const about = { kind, site, user: options?.userName, locked: !vault };
+    if (kind === "login") {
+      const { realm, refused } = ask;
+      return { ...about, realm: realm?.slice(0, 200), refused, choices: vault ? logins(site) : [] };
+    }
     if (!vault) return about;
     about.password = options.verification === "required" && !(await verifiedRecently());
     if (kind === "get") about.choices = choices(site, options);
@@ -207,6 +260,13 @@ const prompt = {
     if (action === "browser") return finish(id, { browser: true });
     if (action === "exists") return finish(id, { exists: true });
     const mine = need();
+    if (ask.kind === "login") {
+      // Checked again: only a login that belongs here, whatever the window says.
+      if (!logins(ask.site).some((row) => row.id === item)) throw new Error("that login isn't for this site");
+      const { username, password } = JSON.parse(mine.get(item));
+      await touch();
+      return finish(id, { login: { username: username ?? "", password } });
+    }
     if (password) {
       if (!mine.check_password(password)) throw new Error("wrong password");
       await touch({ verified: now() });
